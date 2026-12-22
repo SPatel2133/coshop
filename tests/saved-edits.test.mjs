@@ -132,6 +132,19 @@ test("unreadable, foreign and day-old entries are never sent", () => {
   ]);
 });
 
+test("a key removed by another tab during the read does not hide the rest", () => {
+  const shared = new MemoryStorage();
+  const saved = new SavedEdits(shared);
+  for (const id of ["a", "b"]) saved.save("room:me", { id, action: "add", variantId: id, at: Date.now() });
+  const { key } = shared;
+  shared.key = function (index) {
+    if (index === 0) this.removeItem("coshop:bag-edit:room:me:b");
+    return key.call(this, index);
+  };
+  Object.defineProperty(shared, "length", { value: 2 });
+  assert.deepEqual(saved.load("room:me").edits.map(({ id }) => id), ["a"]);
+});
+
 test("an edit that three open connections ignore is given up on and explained", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const tick = async (ms) => {

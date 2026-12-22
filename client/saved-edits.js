@@ -29,8 +29,9 @@ export class SavedEdits {
   keys(scope = "") {
     const found = [];
     for (let index = 0; index < this.storage.length; index++) {
+      // Another tab may remove a key while this one is counting.
       const key = this.storage.key(index);
-      if (key.startsWith(prefix + scope)) found.push(key);
+      if (key?.startsWith(prefix + scope)) found.push(key);
     }
     return found;
   }
