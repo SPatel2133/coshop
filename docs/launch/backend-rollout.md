@@ -4,17 +4,16 @@ This runbook releases the CoShop room backend to the production Cloudflare Worke
 
 - **Target:** Worker `coshop`, using the top-level Wrangler environment (`--env=`). Its public origin is `https://coshop.coshop-portfolio-2133.workers.dev`.
 - **Never target** `portfolio-preview` (`coshop-portfolio-preview`). Preview has its own room storage, abuse-limit storage, signing secret and origins.
-- **Frontend:** Vercel serves the frontend separately. Leave it out of a backend rollout unless the frontend bundle changed.
+- **Frontend:** Vercel serves the frontend separately. Leave it out of a backend rollout unless the frontend bundle changed. If it did, see [Release the frontend](#release-the-frontend).
 
-## Production state before this rollout
+## Production state
 
-Recorded 2026-11-19 from read-only Cloudflare inspection and public HTTP.
+Recorded 2026-12-22, after releasing `da2951f`, from Wrangler, the Vercel CLI and public HTTP. Update this table and the rollback commands after every release.
 
 | Item | Value |
 | --- | --- |
-| Frontend | `https://trycoshop.vercel.app/` serves `index-DcdKKuEi.js` and `index-g4cDBWjh.css`, built from `28ab8e8` with `VITE_ROOM_BACKEND_ORIGIN` set to the Worker. It is Vercel deployment `dpl_Dgifn7mHfuCMnUnRjd4gRP5HV4nD` (production target, uploaded from the CLI). |
-| Active Worker version | `41f35bc0-070c-4255-9522-f8e5d39610d1` at 100% of traffic, released from `28ab8e8` on 2026-11-20; `GET /api/version` reports that commit. The previous release is `b54ddaa4-c28d-4773-a921-3b9bcaeae8cb` (`e6d9249`), and before it `5a68859d-3695-4032-b909-1c250e62fc2e`. |
-| Worker source revision | `86d9112`, taken from the deployment message `GitHub release 86d9112… - add production alias`. That message is the only revision evidence. The Worker has no `/api/version` route. |
+| Frontend | `https://trycoshop.vercel.app/` serves `index-CUIz0GO4.js` and `index-g4cDBWjh.css`, built from `da2951f` with `VITE_ROOM_BACKEND_ORIGIN` set to the Worker. It is Vercel deployment `dpl_GxivYqM2WmmQnpBPqZ3m8d926rwL` in project `coshop-portfolio-preview`. The previous one is `dpl_Dgifn7mHfuCMnUnRjd4gRP5HV4nD` (`28ab8e8`). |
+| Active Worker version | `bc277971-d9f4-480d-b47f-9489b42c88b8` at 100% of traffic, released from `da2951f` on 2026-12-22; `GET /api/version` reports that commit. The previous release is `41f35bc0-070c-4255-9522-f8e5d39610d1` (`28ab8e8`), before it `b54ddaa4-c28d-4773-a921-3b9bcaeae8cb` (`e6d9249`), and before that `5a68859d-3695-4032-b909-1c250e62fc2e` (`86d9112`). |
 | Room storage | `ROOMS` binds to the `coshop` script's `RoomObject` SQLite Durable Object namespace. |
 | Rate limits | `ABUSE_LIMITS` binds to the `coshop` script's `AbuseObject` SQLite Durable Object namespace. |
 | Assets | `ASSETS`, from `dist/client`. Only `/api/*` runs the Worker first. |
@@ -30,9 +29,17 @@ Recorded 2026-11-19 from read-only Cloudflare inspection and public HTTP.
 - **Origins.** `--keep-vars` keeps `ROOM_FRONTEND_ORIGIN`. Without it, a deploy from `wrangler.jsonc` deletes that variable and breaks cross-origin access from the Vercel frontend. `pnpm run deploy:cloudflare` always passes `--keep-vars`.
 - **No preview settings.** Never copy preview bindings, secrets or origins into production, and don't pass `--var` for production secrets.
 
-## What the release changes
+## What the release of `da2951f` changed
 
-These are the backend changes from the deployed `86d9112` to this release:
+- **Worker:** `server/realtime.js`, `server/rooms.js` and `worker.mjs`. A bag edit, share, message or activity ping no longer rebuilds the whole room unless someone's presence may have changed. There was no migration and no settings change.
+- **Frontend:** unanswered bag edits are saved in the browser and resent.
+- **Order:** either part can go first. A local rehearsal passed with the old site on the new Worker, both new, and the new site on the old Worker, carrying one room through all three.
+- **Live checks:** in Chrome, with throwaway sample rooms. Two shoppers kept the same bag at 390 px and 1440 px through reconnects. An edit made on a cut-off connection survived a reload and counted once. A room made before the release kept its bag, and its invite still worked. `wrangler tail` showed no exceptions during the checks.
+- **Not checked:** iPhone Safari, Firefox, Shopify, and the error graph in the Cloudflare dashboard.
+
+## What the November release changed
+
+These backend changes went out in November 2026, after `86d9112`:
 
 - **Checkout resume:** `server/checkout.js` and `server/haul.js`. A checkout lease remembers its hosted checkout URL, and checkout attempts record an outcome.
 - **Migration 0008:** `drizzle/room-object/0008_checkout_resume.sql` adds `checkout_leases.checkout_url` and `haul_checkouts.outcome`. Attempts that already have a cart are marked `opened`. Each room's Durable Object runs the migration the first time it starts on the new code.
@@ -114,6 +121,25 @@ pnpm run deploy:cloudflare --deploy
 
 This runs the same command without `--dry-run`. The new version gets 100% of traffic.
 
+## Release the frontend
+
+The Vercel project stores no production variables, so every production build must be given the Worker's address. Without it the site looks for a backend on its own address and can't open a room.
+
+Use a fresh checkout of the approved SHA:
+
+```sh
+npx vercel link --yes --project coshop-portfolio-preview --scope s668pate-7365
+rm .env.local && git checkout -- .gitignore   # linking adds a token file and edits .gitignore
+npx vercel deploy --prod --skip-domain --yes \
+  --build-env VITE_ROOM_BACKEND_ORIGIN=https://coshop.coshop-portfolio-2133.workers.dev
+```
+
+`--skip-domain` builds without touching the public address. Check the printed URL first: it should serve the same files as a local build of that commit with the same variable. Then switch both public addresses to it:
+
+```sh
+npx vercel promote <printed URL> --yes --scope s668pate-7365
+```
+
 ## Post-release checks
 
 - [ ] `curl -s https://coshop.coshop-portfolio-2133.workers.dev/api/version` returns `{"commit":"<SHA>"}`.
@@ -130,16 +156,24 @@ This runs the same command without `--dry-run`. The new version gets 100% of tra
 Roll the Worker code back to the previous version:
 
 ```sh
-pnpm exec wrangler rollback b54ddaa4-c28d-4773-a921-3b9bcaeae8cb \
-  --name coshop --message "Roll back to e6d9249"
+pnpm exec wrangler rollback 41f35bc0-070c-4255-9522-f8e5d39610d1 \
+  --name coshop --message "Roll back to 28ab8e8"
 ```
 
-- **Data is not rolled back.** Migration 0008 stays applied, and so do any room changes made in the meantime. `e6d9249` and the older `86d9112` (`5a68859d-…`) both run on schema 8 storage.
+Roll the frontend back to its previous deployment:
+
+```sh
+npx vercel rollback dpl_Dgifn7mHfuCMnUnRjd4gRP5HV4nD --scope s668pate-7365
+```
+
+These commands have not been run on production. The combinations they lead to were rehearsed locally.
+
+- **Data is not rolled back.** Migration 0008 stays applied, and so do any room changes made in the meantime. `28ab8e8`, `e6d9249` (`b54ddaa4-…`) and the older `86d9112` (`5a68859d-…`) all run on schema 8 storage.
 - **`/api/version` reports the rolled-back commit.** Only rolling back to `5a68859d-…` (`86d9112`) makes it return 404.
-- **Leave the frontend alone.** A backend rollback doesn't need a Vercel change.
+- **Each part rolls back alone.** A backend rollback doesn't need a Vercel change, or the other way round.
 
 ## README wording after verification
 
-Once the post-release checks pass, replace the **Hosted backend status** paragraph with:
+Once the post-release checks pass, replace the **Hosted status** paragraph with:
 
-> **Hosted backend status.** The public demo runs release `<SHA>` on both the Vercel frontend and the Cloudflare Worker. `GET https://coshop.coshop-portfolio-2133.workers.dev/api/version` reports the Worker's build commit. Physical iPhone Safari and live Shopify paid-order attribution remain unverified.
+> **Hosted status.** The public demo runs release `<SHA>` on both the Vercel frontend and the Cloudflare Worker. `GET https://coshop.coshop-portfolio-2133.workers.dev/api/version` reports the Worker's build commit. Physical iPhone Safari and live Shopify paid-order attribution remain unverified.
