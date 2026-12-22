@@ -184,8 +184,8 @@ function spread(samples) {
   return { p50Ms: rank(0.5), p95Ms: rank(0.95), p99Ms: rank(0.99), maxMs: rank(1) };
 }
 
-// CPU seconds each server process has used so far. Unlike a delay, this hardly
-// moves when other programs are busy, so it is the steadier way to compare.
+// CPU seconds each server process has used so far. This moves far less than a
+// delay does when other programs are busy, so it is the steadier way to compare.
 function cpuSeconds(server) {
   const rows = execFileSync("ps", ["-Ao", "pid=,ppid=,time="], { encoding: "utf8" })
     .trim()

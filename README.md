@@ -46,6 +46,7 @@ pnpm build                                      # Vite production build and Work
 pnpm test                                       # Node and local Cloudflare transport and domain tests
 pnpm exec playwright install chromium
 pnpm exec playwright test tests/design.spec.js --workers=1
+node scripts/load-test.mjs                      # 200 rooms on a throwaway local server, about 35 seconds
 ```
 
 The browser suite defaults to port 4204. Start a preview server with a fresh `DATA_DIR`, `PORT=4204`, `CREATE_LIMIT_PER_HOUR=100`, and `JOIN_LIMIT_PER_10_MIN=150` using `pnpm start:preview`. Set `COSHOP_TEST_URL` to point the browser suite at a different isolated server. Vercel's assets-only command is `node scripts/build.mjs --assets-only`, with output in `dist/client`.
@@ -56,6 +57,7 @@ See the [deployment runbook](docs/portfolio-preview.md) for preview isolation an
 
 - [Reproduce the three-shopper check and open the Playwright report](docs/evidence/reproduction.md).
 - [Measure local share convergence and inspect the raw trials](docs/evidence/benchmark.md).
+- [Load-test 200 rooms with 1,000 shoppers, and see what one fix changed](docs/evidence/load-test.md).
 - [Trace a rate-limit response from symptom to recovery](docs/evidence/diagnosis.md).
 
 Sharing records an exact variant in the room. An explicit add changes the bag. The [room command handling](server/rooms.js), [sharing implementation](server/hold-ups.js), and [browser regressions](tests/design.spec.js) show how the two actions stay separate.
@@ -75,4 +77,4 @@ Limits of saved edits:
 
 The merged release PR, [#4](https://github.com/SPatel2133/coshop/pull/4), landed as `690bafb`. [GitHub Actions run 44613023260](https://github.com/SPatel2133/coshop/actions/runs/44613023260) passed the test and browser jobs on that commit. The PR description keeps the earlier evidence for reviewed candidate `bab8a1d` and its own run. See also the [architecture notes](docs/launch/architecture.md) and the [supervised Shopify test procedure](docs/shopify-live-verification.md).
 
-**Hosted backend status.** The public frontend serves release `690bafb`. The production Worker still runs an earlier backend, recorded in its deployment note as `86d9112`. These release changes have not been rolled out yet: checkout resume and room-storage migration 0008, replaying an already-committed bag change while checkout is locked, generic `SERVER_ERROR` responses, and webhook outcome logging. Persisted Worker logs stay off until approved separately. The sample demo path doesn't use any of them. Once a backend from this branch is live, `GET /api/version` on the Worker reports its build commit.
+**Hosted status.** The [rollout runbook](docs/launch/backend-rollout.md) records that the public frontend and the production Worker were both built from `28ab8e8`, released on 2026-11-20. That release does not include saved bag edits or the cheaper presence check from the [load test](docs/evidence/load-test.md). They don't depend on each other, so either can be released first. Persisted Worker logs stay off until approved separately. `GET /api/version` on the Worker reports its build commit.
