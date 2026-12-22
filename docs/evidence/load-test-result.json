@@ -1,0 +1,108 @@
+{
+  "runs": [
+    {
+      "commit": "5c824c761edd7ca42483b48abf929d3f9d80e32a",
+      "dirty": false,
+      "node": "v26.13.1",
+      "platform": "darwin-arm64",
+      "startedAt": "2026-12-22T01:24:32.289Z",
+      "wrangler": "4.164.0",
+      "machine": {
+        "cpu": "Apple M5",
+        "cores": 10,
+        "memoryGB": 16,
+        "os": "25.5.0",
+        "loadAverageBefore": 1.91
+      },
+      "command": "node scripts/load-test.mjs --rooms 100 --shoppers 5 --seconds 20 --every 1000 --out /private/tmp/claude-501/s/701019916629/scratchpad/b100.json",
+      "settings": {
+        "runtime": "worker",
+        "rooms": 100,
+        "shoppers": 5,
+        "seconds": 20,
+        "everyMs": 1000,
+        "seed": 1
+      },
+      "measurement": "Sync time runs from just before an edit is sent until the last other shopper in the room has received the new bag. One process, one clock, loopback only.",
+      "passed": true,
+      "sync": {
+        "p50Ms": 2.91,
+        "p95Ms": 14.2,
+        "p99Ms": 19.81,
+        "maxMs": 36.94
+      },
+      "acknowledgement": {
+        "p50Ms": 2.98,
+        "p95Ms": 14.72,
+        "p99Ms": 20.88,
+        "maxMs": 40
+      },
+      "roomsWithTheSameBag": "100 of 100",
+      "edits": {
+        "sent": 10000,
+        "accepted": 10000,
+        "refused": {},
+        "unanswered": 0,
+        "unseen": 0
+      },
+      "errors": {},
+      "acceptedPerSecond": 500,
+      "linesPerBag": 36,
+      "setupSeconds": 2.1,
+      "generatorLateP99Ms": 0.99
+    },
+    {
+      "commit": "5c824c761edd7ca42483b48abf929d3f9d80e32a",
+      "dirty": false,
+      "node": "v26.13.1",
+      "platform": "darwin-arm64",
+      "startedAt": "2026-12-22T01:24:05.005Z",
+      "wrangler": "4.164.0",
+      "machine": {
+        "cpu": "Apple M5",
+        "cores": 10,
+        "memoryGB": 16,
+        "os": "25.5.0",
+        "loadAverageBefore": 1.61
+      },
+      "command": "node scripts/load-test.mjs --rooms 200 --shoppers 5 --seconds 20 --every 1000 --out /private/tmp/claude-501/s/701019916629/scratchpad/b200.json",
+      "settings": {
+        "runtime": "worker",
+        "rooms": 200,
+        "shoppers": 5,
+        "seconds": 20,
+        "everyMs": 1000,
+        "seed": 1
+      },
+      "measurement": "Sync time runs from just before an edit is sent until the last other shopper in the room has received the new bag. One process, one clock, loopback only.",
+      "passed": true,
+      "sync": {
+        "p50Ms": 64.87,
+        "p95Ms": 852.88,
+        "p99Ms": 1122.99,
+        "maxMs": 1246.17
+      },
+      "acknowledgement": {
+        "p50Ms": 67.45,
+        "p95Ms": 880.48,
+        "p99Ms": 1157.48,
+        "maxMs": 1269.08
+      },
+      "roomsWithTheSameBag": "200 of 200",
+      "edits": {
+        "sent": 20000,
+        "accepted": 19989,
+        "refused": {
+          "BAG_CHANGED": 11
+        },
+        "unanswered": 0,
+        "unseen": 0
+      },
+      "errors": {},
+      "acceptedPerSecond": 957,
+      "linesPerBag": 36,
+      "setupSeconds": 4.4,
+      "generatorLateP99Ms": 1
+    }
+  ]
+}
