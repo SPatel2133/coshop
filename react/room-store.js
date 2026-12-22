@@ -7,7 +7,9 @@ import {
   guest,
   loadSession,
   saveSession,
+  storage,
 } from "../client/session.js";
+import { SavedEdits } from "../client/saved-edits.js";
 import { FindsState } from "../client/hold-ups.js";
 import { resolveLocation } from "../client/presence.js";
 import { createDiscussion } from "./discussion-model.js";
@@ -81,6 +83,7 @@ export function createRoomStore() {
   const reactionIds = new Set();
   let demoAttempt;
   let demoRetry;
+  const saved = new SavedEdits(storage);
   const initialSocial = {
     cards: [],
     unseen: 0,
@@ -145,6 +148,16 @@ export function createRoomStore() {
           : {}),
       }),
     toast,
+    {
+      saved,
+      describe(variantId) {
+        for (const product of state.products) {
+          const variant = product.variants.find(({ id }) => id === variantId);
+          if (variant) return product.name + " · " + variant.title;
+        }
+        return "an item no longer in the collection";
+      },
+    },
   );
 
   function setView(view) {
@@ -176,7 +189,10 @@ export function createRoomStore() {
     connection?.stop();
     connection = undefined;
     publish({ online: false });
+    let unsent = 0;
     if (error.code === "INVALID_SESSION" || error.code === "ROOM_EXPIRED") {
+      // An invite starts with its room's ID.
+      unsent = saved.clear(String(invite).split(".")[0]);
       clearSession(invite);
       session = null;
     }
@@ -190,7 +206,10 @@ export function createRoomStore() {
       error.code,
       error.code === "RATE_LIMITED"
         ? error.message + " Retry in " + (error.retryAfter || 60) + " seconds."
-        : error.message,
+        : error.message +
+            (unsent
+              ? ` ${unsent} unsent bag ${unsent === 1 ? "change was" : "changes were"} dropped.`
+              : ""),
       retry,
     );
   }
@@ -326,6 +345,7 @@ export function createRoomStore() {
       },
       onReady: () => {
         connection.setView(state.view);
+        bag.flush();
         discussion.resync();
       },
       onShopping: shopping,

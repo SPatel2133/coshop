@@ -15,6 +15,7 @@ export function Bag({ state, store, finish }) {
     confirmed,
     items,
     pending,
+    unsaved,
     checkout,
     checkoutEnabled,
     checkoutPending,
@@ -53,7 +54,12 @@ export function Bag({ state, store, finish }) {
           </header>
           <p id="bag-status" role="status" className="fine">
             {!state.online
-              ? "Reconnecting… Your bag is saved."
+              ? "Reconnecting… " +
+                (!pending.size
+                  ? "Your bag is saved."
+                  : unsaved
+                    ? "Keep this page open to finish saving your changes."
+                    : "Your latest changes will be sent when you’re back.")
               : pending.size
                 ? "Saving your bag…"
                 : state.demoError ||

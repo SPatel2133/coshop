@@ -14,6 +14,21 @@ Sharing is a suggestion. Adding is a purchasing decision. Combining them would l
 
 The server checks the bag revision inside the room mutation. The accepted mutation changes the revision, so a conflicting request must reconcile with current state. Persistent request identifiers also distinguish a retry from a new action. Show the exact transaction and regression in [bag tests](../../tests/phase4-bag.test.mjs), then walk through the final adversarial report once available. Revision conflicts and replay handling solve different problems.
 
+## What happens if I add something and reload before it is sent?
+
+It goes out after the reload. Each edit is written to the browser's storage before it is sent, under its own key, with a request ID made at the time of the tap. It is deleted only when the room answers. On every new connection the client takes the snapshot first, then sends what is still saved, oldest first, with the original IDs.
+
+The hard case is a lost acknowledgement. The client can't tell "never arrived" from "arrived, but the answer was lost", so it always resends and leaves deduplication to the server, where the event log has a unique ID per edit. That is at-least-once sending plus an idempotent write. Until the answer arrives the page shows "Saving…" without guessing the quantity, because the snapshot may already include the edit.
+
+Be ready for the follow-ups:
+
+- **Why one storage key per edit?** Two tabs share the storage. A single list would need read, change and write, and one tab could overwrite the other's edit.
+- **Why no lock between tabs?** Both may send the same edit, and the server applies it once. The case that needs care is a refusal: if one tab is refused, the other must not get it accepted later. Before resending, a tab drops anything another tab has already settled.
+- **What if one edit always fails?** A refusal is final: it is dropped and explained. An edit that never gets any answer is dropped after three connections, so it can't block checkout forever.
+- **Why a cap of 40?** Each edit is resent up to five times per connection, and the server closes a connection that sends more than 240 messages in a minute.
+
+The earlier behaviour, where an unsent add vanished on reload, is probe G3 in the [UX audit](ux-audit.md#delivery-and-reload-probes). Walk through [the store](../../client/saved-edits.js), [the queue](../../react/bag-model.js) and [the tests](../../tests/saved-edits-rooms.test.mjs), which run the real client against the Node and Cloudflare runtimes while dropping messages each way.
+
 ## Why a Durable Object?
 
 A room has one authoritative coordination point, with SQLite state next to its WebSocket connections. The [Worker](../../worker.mjs) routes room traffic and the [Node server](../../server.mjs) offers a local execution path using shared domain code. Separate deployment runtimes need their own transport tests even when their domain logic is shared.
@@ -28,7 +43,9 @@ A browser redirect cannot prove payment. The [webhook parser](../../server/order
 
 ## What are the known limitations?
 
-An unsent bag command is lost on reload. The client has no durable outgoing queue, so an add held before the server receives it disappears after a reload, with no explanation. A command the server already accepted survives reload without duplication. The independent verifier observed both behaviors (G2, G3) in the [UX audit](ux-audit.md#delivery-and-reload-probes). Shopper feedback for the dropped command is proposed and awaits user approval. An offline queue would be a new contract and is not planned here.
+A shopper still can't start an edit while disconnected. Saved edits belong to one browser and go out only when it has the room open, so closing the laptop for good means the edit never arrives. If storage is blocked or full, a reload loses an unsent edit, and the page warns about that when the connection drops. Shares, chat and ratings have no saved queue.
+
+The production Worker still runs an earlier backend that also ignores repeated request IDs, except while a Shopify checkout holds the bag. There it answers "busy" even for an edit it already accepted, so the client would report a refusal for an edit that is in the bag. The fix is in this repository but not rolled out.
 
 ## What can I honestly claim about production?
 

@@ -62,7 +62,16 @@ Sharing records an exact variant in the room. An explicit add changes the bag. T
 
 ## Reconnection and release checks
 
-On reconnect, the client takes the authoritative room snapshot. If an in-flight bag update timed out offline, CoShop asks the shopper to review the bag because the server may already have accepted it. The client does not replay that update.
+A bag edit (add, lower or remove) is saved in the browser before it is sent and stays saved until the room answers. After a dropped connection or a reload, the client takes the authoritative room snapshot, then resends whatever is still saved, oldest first, with the same request ID. The room ignores an ID it has already applied, so an edit whose acknowledgement was lost is not counted twice. If the room refuses a saved edit, CoShop drops it and says which one and why. An expired room or a lost seat clears them. See [the saved-edit store](client/saved-edits.js), [the queue](react/bag-model.js) and [the tests against both runtimes](tests/saved-edits-rooms.test.mjs).
+
+Limits of saved edits:
+
+- A shopper can't start an edit while disconnected. Only edits already made are saved and resent.
+- They belong to one browser, room and member, up to 40 at a time and for one day. They are sent only when that browser has the room open.
+- If the browser can't save, because storage is blocked or full, the edit is still sent and is resent after a reconnect, but a reload loses it. CoShop asks the shopper to keep the page open.
+- An edit that three open connections in a row never answer is dropped with a message.
+- Two tabs can both send the same saved edit. The request ID makes the second one harmless.
+- Shares, chat messages and ratings are not saved this way. They are retried for 15 seconds while the page stays open.
 
 The merged release PR, [#4](https://github.com/SPatel2133/coshop/pull/4), landed as `690bafb`. [GitHub Actions run 44613023260](https://github.com/SPatel2133/coshop/actions/runs/44613023260) passed the test and browser jobs on that commit. The PR description keeps the earlier evidence for reviewed candidate `bab8a1d` and its own run. See also the [architecture notes](docs/launch/architecture.md) and the [supervised Shopify test procedure](docs/shopify-live-verification.md).
 

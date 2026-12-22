@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { catalog } from "../catalog.mjs";
+import { api, delay, launch, socket } from "./support/rooms.mjs";
+import { openTab, savedEdits, signIn, storage, until, wire } from "./support/browser.mjs";
+
+const isEdit = ({ type }) => type === "bag_change";
+const isAnswer = ({ type, bag }) =>
+  type === "bag_changed" || (type === "command_ack" && bag);
+
+function productItem(variantId, me) {
+  const product = catalog.find(({ variants }) =>
+    variants.some(({ id }) => id === variantId),
+  );
+  const { title, ...variant } = product.variants.find(({ id }) => id === variantId);
+  return { ...variant, productId: product.id, variantId, name: product.name, variant: title, quantity: 0, pickedBy: { id: me } };
+}
+
+async function newRoom(t, base) {
+  storage.items.clear();
+  wire.reset();
+  const maya = (await api(base, "/api/rooms", { name: "Maya", avatar: "sage" })).data;
+  const path = "/api/rooms/" + maya.invite;
+  signIn(base, maya);
+  const quantities = async () => {
+    const { room } = (await api(base, path + "/session", {}, maya.token)).data;
+    return Object.fromEntries(room.bag.items.map((item) => [item.variantId, item.quantity]));
+  };
+  const add = (tab, variantId) => {
+    tab.store.bag.change("add", productItem(variantId, maya.me));
+  };
+  const line = (tab, variantId) =>
+    tab.state().bag.confirmed.items.find((item) => item.variantId === variantId);
+  return { maya, path, quantities, add, line };
+}
+
+for (const worker of [false, true])
+  test(
+    `${worker ? "Cloudflare" : "Node"}: saved bag edits survive reloads, lost acknowledgements, a second tab and refusals`,
+    { timeout: 90000 },
+    async (t) => {
+      const { base } = await launch(t, worker, { TEST_PORT: worker ? "14371" : "14370" });
+      const settled = (tab) => until(() => !tab.state().bag.pending.size && !savedEdits().length, "saved edits to settle");
+
+      await t.test("edits the server never received are sent after a reload, in order, with the same IDs", async (t) => {
+        const { quantities, add, line } = await newRoom(t, base);
+        const first = await openTab(t);
+        add(first, "watch-1");
+        await settled(first);
+        wire.tried = [];
+        wire.loseSent = isEdit;
+        add(first, "bag-1");
+        add(first, "audio-0");
+        first.store.bag.change("remove", line(first, "watch-1"));
+        const made = wire.tried.map(({ requestId, action, variantId }) => [requestId, action, variantId]);
+        assert.deepEqual(made.map(([, ...edit]) => edit), [["add", "bag-1"], ["add", "audio-0"], ["remove", "watch-1"]]);
+        assert.deepEqual(savedEdits().map(({ id }) => id), made.map(([id]) => id));
+        assert.doesNotMatch(JSON.stringify(savedEdits()), /Backpack|Navy|token|invite/);
+        assert.deepEqual(await quantities(), { "watch-1": 1 });
+        first.close();
+
+        wire.reset();
+        const second = await openTab(t);
+        await settled(second);
+        assert.deepEqual(wire.tried.map(({ requestId, action, variantId }) => [requestId, action, variantId]), made);
+        assert.deepEqual(wire.answered.map(({ requestId }) => requestId), made.map(([id]) => id));
+        // A bag's revision is the event log position of its last edit.
+        const positions = wire.answered.map(({ bag }) => bag.revision);
+        assert.ok(positions.every((position, index) => !index || position > positions[index - 1]), "applied in order");
+        assert.deepEqual(await quantities(), { "bag-1": 1, "audio-0": 1 });
+        assert.equal(second.toasts.at(-1), "Sent 3 saved bag changes.");
+        second.close();
+
+        wire.reset();
+        const third = await openTab(t);
+        await delay(100);
+        assert.equal(wire.tried.length, 0, "a settled edit is not sent again");
+        assert.equal(third.state().bag.confirmed.totalQuantity, 2);
+        third.close();
+      });
+
+      await t.test("an edit whose acknowledgement was lost is replayed without counting twice", async (t) => {
+        const { quantities, add } = await newRoom(t, base);
+        const first = await openTab(t);
+        wire.loseReceived = isAnswer;
+        add(first, "audio-1");
+        while (!(await quantities())["audio-1"]) await delay(20);
+        const [{ requestId }] = wire.tried;
+        assert.equal(savedEdits().length, 1, "still saved, because no answer arrived");
+        first.close();
+
+        wire.reset();
+        const second = await openTab(t);
+        // The snapshot already counts it, so the page must not add a guess on top.
+        assert.ok(second.state().bag.items.every(({ quantity }) => quantity === 1));
+        await settled(second);
+        assert.deepEqual(wire.tried.map((message) => message.requestId), [requestId]);
+        assert.deepEqual(await quantities(), { "audio-1": 1 });
+        assert.equal(second.toasts.at(-1), "Added Over-Ear Headphones · Black.");
+        second.close();
+      });
+
+      await t.test("a dropped connection resends in place, without a reload", async (t) => {
+        const { quantities, add } = await newRoom(t, base);
+        const tab = await openTab(t);
+        wire.loseSent = isEdit;
+        add(tab, "audio-0");
+        for (const ws of wire.sockets) ws.terminate();
+        await until(() => !tab.state().online, "the connection to drop");
+        assert.ok(tab.state().bag.pending.has("audio-0"));
+        assert.deepEqual(tab.state().bag.items, [], "no guess while the outcome is unknown");
+        wire.loseSent = () => false;
+        await settled(tab);
+        assert.equal(new Set(wire.tried.map(({ requestId }) => requestId)).size, 1);
+        assert.deepEqual(await quantities(), { "audio-0": 1 });
+        tab.close();
+      });
+
+      await t.test("two tabs replaying one saved edit add it once", async (t) => {
+        const { quantities, add } = await newRoom(t, base);
+        const closed = await openTab(t);
+        wire.loseSent = isEdit;
+        add(closed, "camera-0");
+        closed.close();
+        wire.reset();
+        // Neither tab hears an answer, so both are certain to send it.
+        wire.loseReceived = isAnswer;
+        const tabs = await Promise.all([openTab(t), openTab(t)]);
+        await until(() => wire.tried.length >= 2, "both tabs to send");
+        assert.equal(new Set(wire.tried.map(({ requestId }) => requestId)).size, 1);
+        wire.loseReceived = () => false;
+        for (const ws of wire.sockets) ws.terminate();
+        await Promise.all(tabs.map(settled));
+        assert.deepEqual(await quantities(), { "camera-0": 1 });
+        for (const tab of tabs) tab.close();
+      });
+
+      await t.test("an edit the room refuses is dropped and explained", async (t) => {
+        const { maya, path, quantities, add, line } = await newRoom(t, base);
+        const sam = (await api(base, path + "/join", { name: "Sam", avatar: "rose" })).data;
+        const peer = socket(base, maya.invite, sam.token);
+        t.after(() => peer.ws.terminate());
+        const first = await openTab(t);
+        add(first, "audio-0");
+        await settled(first);
+        wire.loseSent = isEdit;
+        first.store.bag.change("remove", line(first, "audio-0"));
+        first.close();
+        await peer.wait(({ type }) => type === "state");
+        peer.ws.send(JSON.stringify({ type: "bag_change", requestId: crypto.randomUUID(), action: "add", variantId: "audio-0" }));
+        await peer.wait(({ type }) => type === "command_ack");
+
+        wire.reset();
+        const second = await openTab(t);
+        await settled(second);
+        const told = "Couldn’t remove Over-Ear Headphones · Stone. The quantity changed. Review it before removing this item.";
+        assert.equal(second.state().bag.feedback, told);
+        assert.equal(second.toasts.at(-1), told);
+        assert.deepEqual(await quantities(), { "audio-0": 2 });
+        assert.equal(wire.tried.length, 1);
+        add(second, "bag-0");
+        await settled(second);
+        assert.equal(second.state().bag.feedback, "Added Backpack · Navy.", "the next action clears the notice");
+        second.close();
+      });
+    },
+  );
+
+test("an expired room clears its saved edits, on reload and while open", { timeout: 60000 }, async (t) => {
+  const { base } = await launch(t, false, { TEST_PORT: "14372", ROOM_TTL_MS: "1800" });
+  const { maya, add } = await newRoom(t, base);
+  storage.setItem("coshop:bag-edit:another-room:me:1", JSON.stringify({ id: "1", action: "add", variantId: "bag-0", at: Date.now() }));
+  const expired = ({ screen, title }) => screen === "status" && title === "This room has expired";
+  const mine = () => savedEdits().filter(({ id }) => id !== "1");
+
+  const first = await openTab(t);
+  wire.loseSent = isEdit;
+  add(first, "audio-0");
+  first.close();
+  assert.equal(mine().length, 1);
+  await delay(2000);
+  wire.reset();
+  const second = await openTab(t, expired);
+  assert.equal(mine().length, 0);
+  assert.match(second.state().details, /1 unsent bag change was dropped\.$/);
+  assert.equal(storage.getItem("coshop:session:" + maya.invite), null);
+  assert.equal(savedEdits().length, 1, "another room's edit is left alone");
+  second.close();
+
+  const open = await newRoom(t, base);
+  const tab = await openTab(t);
+  wire.loseSent = isEdit;
+  open.add(tab, "audio-0");
+  assert.equal(savedEdits().length, 1);
+  await until(() => expired(tab.state()), "the open room to expire");
+  assert.equal(savedEdits().length, 0);
+});

@@ -1108,37 +1108,41 @@ async function routeRoomSocket(page) {
   return route;
 }
 const pass = (m) => m;
-const interrupted = "Review your bag; an update was interrupted.";
 
-test("reload after an unsent or unacknowledged add shows a cautious review notice once", async ({ page }) => {
+const savedEdits = (page) =>
+  page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("coshop:bag-edit:")).length);
+
+test("reload sends an add the server never received and does not repeat one it had", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   const route = await routeRoomSocket(page);
   await room(page);
   await openHeadphones(page);
-  const add = page.getByRole("button", { name: "Add to bag" });
   const toast = page.locator(".react-toast");
 
   route.send = (m) => (m.includes('"bag_change"') ? null : m);
-  await add.click();
+  await page.getByRole("button", { name: "Add to bag" }).click();
   await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+  expect(await savedEdits(page)).toBe(1);
   route.send = pass;
   await reloadToHeadphones(page);
-  await expect(toast).toHaveText(interrupted);
-  await bagCount(page, 0);
-  await shot(page, "interrupted-unsent-390");
-  await reloadToHeadphones(page);
-  await expect(toast).not.toHaveText(interrupted);
+  await expect(toast).toHaveText(/^Added Over-Ear Headphones/);
+  await bagCount(page, 1);
+  await shot(page, "resent-after-reload-390");
+  expect(await savedEdits(page)).toBe(0);
 
   route.receive = (m) => (m.includes('"command_ack"') && m.includes('"bag"') ? null : m);
   await page.getByRole("button", { name: "Add to bag" }).click();
-  await bagCount(page, 1);
+  await bagCount(page, 2);
+  expect(await savedEdits(page)).toBe(1);
   route.receive = pass;
   await reloadToHeadphones(page);
-  await expect(toast).toHaveText(interrupted);
-  await page.waitForTimeout(3000);
-  await bagCount(page, 1);
-  await page.locator("#open-bag").click();
-  await expect(page.locator("#bag-status")).toHaveText(interrupted);
+  await expect(toast).toHaveText(/^Added Over-Ear Headphones/);
+  await expect.poll(() => savedEdits(page)).toBe(0);
+  await page.waitForTimeout(500);
+  await bagCount(page, 2);
+  await reloadToHeadphones(page);
+  await expect(toast).toBeHidden();
+  await bagCount(page, 2);
 });
 
 test("rejected changes and the 99 cap explain themselves; a later success clears stale errors", async ({ page }) => {
@@ -1370,7 +1374,7 @@ test("opening the desktop finds dock right after a small product-page scroll kee
   }
 });
 
-test("a bag change that times out during a long outage asks the shopper to review after reconnect", async ({ page, browser }) => {
+test("a bag change caught in a long outage is sent once after reconnect", async ({ page, browser }) => {
   test.setTimeout(120000);
   const context = await browser.newContext();
   const maya = await context.newPage();
@@ -1381,36 +1385,39 @@ test("a bag change that times out during a long outage asks the shopper to revie
     await joinRoom(page, maya, "Maya");
     await openHeadphones(page);
     const toast = page.locator(".react-toast");
-    const outage = async (expected, peerProduct) => {
+    const outage = async (expected, peerProduct, ms) => {
       route.drop();
       await expect(page.getByText("Reconnecting…", { exact: true }).first()).toBeVisible();
       await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+      await page.locator("#open-bag").click();
+      await expect(page.locator("#bag-status")).toHaveText(
+        "Reconnecting… Your latest changes will be sent when you’re back.",
+      );
+      await page.keyboard.press("Escape");
       await maya.getByRole("button", { name: "Quick add " + peerProduct }).click();
       await maya.getByRole("dialog").getByRole("button", { name: "Add to bag" }).click();
       await maya.keyboard.press("Escape");
-      await page.waitForTimeout(16500);
+      await page.waitForTimeout(ms);
       route.send = pass;
       route.receive = pass;
       route.outage = false;
       await expect(page.getByText("Connected", { exact: true })).toBeVisible({ timeout: 20000 });
-      await expect(toast).toHaveText(interrupted);
+      await expect(toast).toHaveText(/^Added Over-Ear Headphones/);
       await bagCount(page, expected);
       await page.waitForTimeout(3000);
       await bagCount(page, expected);
-      await page.locator("#open-bag").click();
-      await expect(page.locator("#bag-status")).toHaveText(interrupted);
-      await page.keyboard.press("Escape");
+      await bagCount(maya, expected);
     };
 
     route.send = (m) => (m.includes('"bag_change"') ? null : m);
     await page.getByRole("button", { name: "Add to bag" }).click();
-    await outage(1, "Backpack");
-    await expect(page.locator("#open-bag")).toHaveAccessibleName("Shared bag, 1 item");
+    // Longer than the 15 seconds one connection waits for an answer.
+    await outage(2, "Backpack", 16500);
 
     route.receive = (m) => (m.includes('"command_ack"') && m.includes('"bag"') ? null : m);
     await page.getByRole("button", { name: "Add to bag" }).click();
-    await bagCount(page, 2);
-    await outage(3, "Reading Chair");
+    await bagCount(page, 3);
+    await outage(4, "Reading Chair", 500);
   } finally {
     await context.close();
   }
