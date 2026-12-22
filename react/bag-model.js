@@ -168,8 +168,10 @@ class BagModel {
           : `${stored.stale} saved bag changes were over a day old, so they weren’t sent.`,
       );
   }
-  // Runs once per connection, after its first snapshot.
+  // Runs after each connection's first snapshot, and when the shopper switches to
+  // this tab, which may be the only one left to send a closed tab's edits.
   flush() {
+    if (!this.online) return;
     this.sync();
     this.replayed = 0;
     for (const edit of [...this.queue]) if (!edit.sending) this.send(edit);

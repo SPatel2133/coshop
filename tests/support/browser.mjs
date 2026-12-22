@@ -67,7 +67,7 @@ const globals = {
   location: { origin: "", href: "", search: "" },
   navigator: { onLine: true },
   document: { hidden: false, ...listeners },
-  window: listeners,
+  window: new EventTarget(),
   ...listeners,
 };
 for (const [name, value] of Object.entries(globals))

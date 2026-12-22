@@ -198,8 +198,15 @@ function linuxCpuSeconds(pid) {
 
 // CPU seconds each server process has used so far. This moves far less than a
 // delay does when other programs are busy, so it is the steadier way to compare.
+// Empty where `ps` is missing, as on Windows. The run still counts without it.
 function cpuSeconds(server) {
-  const rows = execFileSync("ps", ["-Ao", "pid=,ppid=,time="], { encoding: "utf8" })
+  let listing;
+  try {
+    listing = execFileSync("ps", ["-Ao", "pid=,ppid=,time="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return new Map();
+  }
+  const rows = listing
     .trim()
     .split("\n")
     .map((row) => row.trim().split(/\s+/));
@@ -270,8 +277,8 @@ async function load(base, server) {
     roomsWithTheSameBag: `${agreed} of ${rooms.length}`,
     edits: { sent: all.length, accepted: accepted.length, refused, unanswered, unseen },
     errors,
-    // The busiest server process, which is the one running the rooms.
-    serverCpuMsPerEdit: Number(((cpu * 1000) / accepted.length).toFixed(3)),
+    // The busiest server process, which is the one running the rooms. Null if unknown.
+    serverCpuMsPerEdit: Number.isFinite(cpu) ? Number(((cpu * 1000) / accepted.length).toFixed(3)) : null,
     acceptedPerSecond: Math.round(accepted.length / ((lastEvent - started) / 1000)),
     linesPerBag: Math.round(rooms.reduce((sum, { shoppers }) => sum + shoppers[0].bag.items.length, 0) / rooms.length),
     setupSeconds: Number(setupSeconds.toFixed(1)),

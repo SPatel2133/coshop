@@ -69,7 +69,7 @@ A bag edit (add, lower or remove) is saved in the browser before it is sent and 
 Limits of saved edits:
 
 - A shopper can't start an edit while disconnected. Only edits already made are saved and resent.
-- They belong to one browser, room and member, up to 40 at a time and for one day. They are sent only when that browser has the room open.
+- They belong to one browser, room and member, up to 40 at a time and for one day. They are sent only when that browser has the room open. If their tab was closed, another open tab sends them when the shopper switches to it, or when it next connects.
 - If the browser can't save, because storage is blocked or full, the edit is still sent and is resent after a reconnect, but a reload loses it. CoShop asks the shopper to keep the page open.
 - An edit that three open connections in a row never answer is dropped with a message.
 - Two tabs can both send the same saved edit. The request ID makes the second one harmless.

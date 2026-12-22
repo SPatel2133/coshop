@@ -487,12 +487,18 @@ export function createRoomStore() {
         signal: events.signal,
       });
     const visibility = () => {
-      if (!document.hidden) activity();
+      if (document.hidden) return;
+      activity();
+      bag.flush();
     };
     document.addEventListener("visibilitychange", visibility, {
       signal: events.signal,
     });
     window.addEventListener("pageshow", bag.pageShow, {
+      signal: events.signal,
+    });
+    // Two windows side by side are both visible, so closing one only moves focus.
+    window.addEventListener("focus", () => bag.flush(), {
       signal: events.signal,
     });
     // Deferring boot avoids issuing two requests during Strict Mode's setup probe.

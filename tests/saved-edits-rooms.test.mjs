@@ -135,6 +135,26 @@ for (const worker of [false, true])
         for (const tab of tabs) tab.close();
       });
 
+      await t.test("switching to a tab that stayed connected sends what a closed tab left behind", async (t) => {
+        const { quantities, add } = await newRoom(t, base);
+        const [closing, open] = [await openTab(t), await openTab(t)];
+        wire.loseSent = isEdit;
+        add(closing, "bag-1");
+        const [{ requestId }] = wire.tried;
+        closing.close();
+        wire.reset();
+        const sockets = [...wire.sockets].filter((ws) => ws.readyState === ws.OPEN);
+        window.dispatchEvent(new Event("focus"));
+        await settled(open);
+        assert.deepEqual(wire.tried.map((message) => message.requestId), [requestId]);
+        assert.deepEqual(await quantities(), { "bag-1": 1 });
+        assert.ok(sockets.some((ws) => ws.readyState === ws.OPEN), "without reconnecting");
+        window.dispatchEvent(new Event("focus"));
+        await delay(50);
+        assert.equal(wire.tried.length, 1, "and only once");
+        open.close();
+      });
+
       await t.test("an edit the room refuses is dropped and explained", async (t) => {
         const { maya, path, quantities, add, line } = await newRoom(t, base);
         const sam = (await api(base, path + "/join", { name: "Sam", avatar: "rose" })).data;
