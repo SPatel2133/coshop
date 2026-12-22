@@ -16,6 +16,7 @@ test("the load test runs small, checks every bag and reports sync times", { time
   assert.equal(report.edits.sent, 3 * 3 * 6);
   assert.equal(report.roomsWithTheSameBag, "3 of 3");
   assert.deepEqual(report.errors, {});
+  assert.ok(report.serverCpuMsPerEdit > 0);
   const { p50Ms, p95Ms, p99Ms, maxMs } = report.sync;
   assert.ok(0 < p50Ms && p50Ms <= p95Ms && p95Ms <= p99Ms && p99Ms <= maxMs);
 });

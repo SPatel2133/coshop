@@ -71,7 +71,7 @@ export async function withRuntime(run, options = {}) {
       }),
     ]);
     clearTimeout(timer);
-    return await run("http://127.0.0.1:" + port);
+    return await run("http://127.0.0.1:" + port, child.pid);
   } finally {
     clearTimeout(timer);
     child.kill();
@@ -124,7 +124,7 @@ export async function withWorker(run, vars = {}) {
       if (attempt === 100) throw new Error("Local Worker startup timed out.");
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    return await run(base);
+    return await run(base, child.pid);
   } finally {
     child.kill();
     await exited;

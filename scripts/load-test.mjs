@@ -6,6 +6,7 @@
 //
 // Edits go out on a fixed schedule whether or not earlier ones were answered,
 // so a slow server can't hide its delay by slowing the shoppers down.
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { cpus, loadavg, release, totalmem } from "node:os";
 import { parseArgs } from "node:util";
@@ -183,7 +184,26 @@ function spread(samples) {
   return { p50Ms: rank(0.5), p95Ms: rank(0.95), p99Ms: rank(0.99), maxMs: rank(1) };
 }
 
-async function load(base) {
+// CPU seconds each server process has used so far. Unlike a delay, this hardly
+// moves when other programs are busy, so it is the steadier way to compare.
+function cpuSeconds(server) {
+  const rows = execFileSync("ps", ["-Ao", "pid=,ppid=,time="], { encoding: "utf8" })
+    .trim()
+    .split("\n")
+    .map((row) => row.trim().split(/\s+/));
+  const family = new Set([String(server)]);
+  for (let size = 0; size !== family.size; ) {
+    size = family.size;
+    for (const [pid, parent] of rows) if (family.has(parent)) family.add(pid);
+  }
+  return new Map(
+    rows
+      .filter(([pid]) => family.has(pid))
+      .map(([pid, , time]) => [pid, time.split(":").reduce((total, part) => total * 60 + Number(part), 0)]),
+  );
+}
+
+async function load(base, server) {
   const opening = performance.now();
   const rooms = [];
   let opened = 0;
@@ -195,6 +215,7 @@ async function load(base) {
   const setupSeconds = (performance.now() - opening) / 1000;
 
   const late = [];
+  const cpuBefore = cpuSeconds(server);
   const started = performance.now() + 100;
   const perShopper = Math.floor((settings.seconds * 1000) / settings.everyMs);
   await Promise.all(
@@ -212,6 +233,7 @@ async function load(base) {
   const deadline = performance.now() + settleMs;
   while (performance.now() < deadline && ![...edits.values()].every(finished)) await delay(20);
 
+  const cpu = Math.max(...[...cpuSeconds(server)].map(([pid, used]) => used - (cpuBefore.get(pid) ?? 0)));
   const all = [...edits.values()];
   const accepted = all.filter(({ revision }) => revision);
   const complete = accepted.filter(finished);
@@ -231,6 +253,8 @@ async function load(base) {
     roomsWithTheSameBag: `${agreed} of ${rooms.length}`,
     edits: { sent: all.length, accepted: accepted.length, refused, unanswered, unseen },
     errors,
+    // The busiest server process, which is the one running the rooms.
+    serverCpuMsPerEdit: Number(((cpu * 1000) / accepted.length).toFixed(3)),
     acceptedPerSecond: Math.round(accepted.length / ((lastEvent - started) / 1000)),
     linesPerBag: Math.round(rooms.reduce((sum, { shoppers }) => sum + shoppers[0].bag.items.length, 0) / rooms.length),
     setupSeconds: Number(setupSeconds.toFixed(1)),
