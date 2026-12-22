@@ -51,6 +51,6 @@ Two other ideas were measured and dropped:
 
 - **Not internet latency.** Client and server share one machine, so there is no network distance, TLS or browser rendering.
 - **Not Cloudflare's capacity.** Locally, every room shares one thread. In production each room is its own Durable Object and rooms can run on different machines. The local limit is about the cost of an edit, not how many rooms the product can hold.
-- **Not the live site.** The fix is not deployed.
+- **Not the live site.** The fix has been live since 2026-12-22 as release `da2951f`, but every number here comes from the local runtime. The live site has not been load tested.
 - **200 rooms is the edge.** The thread is still nearly full there, so small disturbances move the delays a lot. Compare the ranges, not only the medians.
 - **Sensitive to the rest of the machine.** Two early 100-room runs, not included above, had a p50 of several seconds while the server's thread was only about 40% busy, so it was waiting rather than working. Minutes later the same code was back to about 3 ms. The local runtime writes to disk on that thread, so other programs using the disk are the likely cause, but that was not confirmed. Repeat a run before trusting it.
