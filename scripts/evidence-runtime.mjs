@@ -1,6 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,6 +74,58 @@ export async function withRuntime(run, options = {}) {
     return await run("http://127.0.0.1:" + port);
   } finally {
     clearTimeout(timer);
+    child.kill();
+    await exited;
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+async function freePort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
+// The local Cloudflare runtime: `wrangler dev` with real Durable Objects, and
+// its storage in a directory that is deleted afterwards.
+export async function withWorker(run, vars = {}) {
+  if (!existsSync(join(root, "dist/client/index.html")))
+    await nodeCommand(["scripts/build.mjs", "--assets-only"]);
+  const directory = await temporary("worker");
+  const port = await freePort();
+  const bindings = {
+    INVITE_SIGNING_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+    ...vars,
+  };
+  const child = spawn(
+    process.execPath,
+    [
+      "node_modules/wrangler/bin/wrangler.js", "dev",
+      "--ip", "127.0.0.1", "--port", String(port),
+      "--inspector-port", String(await freePort()),
+      "--persist-to", directory,
+      ...Object.entries(bindings).flatMap(([key, value]) => ["--var", key + ":" + value]),
+    ],
+    {
+      cwd: root,
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+      stdio: "ignore",
+    },
+  );
+  const exited = once(child, "exit");
+  try {
+    const base = "http://127.0.0.1:" + port;
+    for (let attempt = 0; ; attempt++) {
+      if (child.exitCode !== null) throw new Error("Local Worker exited during startup.");
+      if ((await fetch(base + "/api/version").catch(() => null))?.ok) break;
+      if (attempt === 100) throw new Error("Local Worker startup timed out.");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    return await run(base);
+  } finally {
     child.kill();
     await exited;
     await rm(directory, { recursive: true, force: true, maxRetries: 5 });
