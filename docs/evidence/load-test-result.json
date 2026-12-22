@@ -1,5 +1,5 @@
 {
-  "note": "Unedited output of scripts/load-test.mjs. The before runs use the same commit with server/, worker.mjs and server.mjs from 5c824c7, so they report uncommitted changes.",
+  "note": "Unedited output of scripts/load-test.mjs. Commit 7409a57 is now 04dc713: the author details were corrected and the files are identical. The before runs use that commit with server/, worker.mjs and server.mjs from 27d302e, so they report uncommitted changes.",
   "before": [
     {
       "commit": "7409a57e664cf34be8beccf2396053b020f9a7bc",

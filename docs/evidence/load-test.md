@@ -19,7 +19,7 @@ At the end, three independent answers must agree for each room: the bag each sho
 
 ## Results
 
-MacBook Air, Apple M5 (10 cores, 16 GB), macOS 26.5.1, Node 26.13.1, wrangler 4.164.0, commit `7409a57`. The two versions took turns, three runs each per size. Each cell is the median run in milliseconds, with the lowest and highest run in brackets.
+MacBook Air, Apple M5 (10 cores, 16 GB), macOS 26.5.1, Node 26.13.1, wrangler 4.164.0, commit `04dc713`. The two versions took turns, three runs each per size. Each cell is the median run in milliseconds, with the lowest and highest run in brackets.
 
 | Rooms | Shoppers | Edits per second | Version | p50 | p95 | p99 | Server CPU per edit |
 | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -30,7 +30,7 @@ MacBook Air, Apple M5 (10 cores, 16 GB), macOS 26.5.1, Node 26.13.1, wrangler 4.
 
 In all 12 runs, every room ended with the same bag and there were no errors, across 180,000 edits. The server refused 253 of them (207 `BAG_CHANGED`, 43 `INVALID_BAG`, 3 `BAG_PICKER_ONLY`): the shopper lowered or removed an item whose quantity had changed since their last update. Those are the intended answers, so they are not counted as errors.
 
-"Before" is the same commit with the old server files. To repeat it, run `git checkout 5c824c7 -- server worker.mjs server.mjs`, then the command above, then `git checkout HEAD -- server worker.mjs server.mjs`. [Raw results](load-test-result.json).
+"Before" is the same commit with the old server files. To repeat it, run `git checkout 27d302e -- server worker.mjs server.mjs`, then the command above, then `git checkout HEAD -- server worker.mjs server.mjs`. [Raw results](load-test-result.json). They name the commit as `7409a57`, its ID before the author details were corrected. The files are the same.
 
 ## What was slow, and the fix
 

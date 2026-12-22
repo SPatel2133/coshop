@@ -7,6 +7,7 @@
 // Edits go out on a fixed schedule whether or not earlier ones were answered,
 // so a slow server can't hide its delay by slowing the shoppers down.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { cpus, loadavg, release, totalmem } from "node:os";
 import { parseArgs } from "node:util";
@@ -184,6 +185,17 @@ function spread(samples) {
   return { p50Ms: rank(0.5), p95Ms: rank(0.95), p99Ms: rank(0.99), maxMs: rank(1) };
 }
 
+// On Linux `ps` counts whole seconds, too coarse for a short run. The kernel's
+// own record has user and system time in hundredths, after the "(name)" field.
+function linuxCpuSeconds(pid) {
+  try {
+    const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1).split(" ");
+    return (Number(fields[11]) + Number(fields[12])) / 100;
+  } catch {
+    return 0; // It has already exited.
+  }
+}
+
 // CPU seconds each server process has used so far. This moves far less than a
 // delay does when other programs are busy, so it is the steadier way to compare.
 function cpuSeconds(server) {
@@ -199,7 +211,12 @@ function cpuSeconds(server) {
   return new Map(
     rows
       .filter(([pid]) => family.has(pid))
-      .map(([pid, , time]) => [pid, time.split(":").reduce((total, part) => total * 60 + Number(part), 0)]),
+      .map(([pid, , time]) => [
+        pid,
+        process.platform === "linux"
+          ? linuxCpuSeconds(pid)
+          : time.split(":").reduce((total, part) => total * 60 + Number(part), 0),
+      ]),
   );
 }
 
