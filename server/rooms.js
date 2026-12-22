@@ -636,6 +636,11 @@ export class Rooms {
     };
   }
   nextAlarm(id) {
+    const next = this.nextChange(id);
+    return next && Math.max(this.clock() + 100, next);
+  }
+  // The earliest moment this room changes without anyone doing anything.
+  nextChange(id) {
     const room = this.row(id);
     if (!room) return null;
     const now = this.clock(),
@@ -651,6 +656,6 @@ export class Rooms {
       if (idleAt > now) deadlines.push(idleAt);
     }
     for (const p of this.seated(id, now)) deadlines.push(p.seat_until);
-    return Math.max(now + 100, Math.min(...deadlines));
+    return Math.min(...deadlines);
   }
 }

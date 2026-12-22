@@ -46,6 +46,7 @@ pnpm build                                      # Vite production build and Work
 pnpm test                                       # Node and local Cloudflare transport and domain tests
 pnpm exec playwright install chromium
 pnpm exec playwright test tests/design.spec.js --workers=1
+node scripts/load-test.mjs                      # 200 rooms on a throwaway local server, about 35 seconds
 ```
 
 The browser suite defaults to port 4204. Start a preview server with a fresh `DATA_DIR`, `PORT=4204`, `CREATE_LIMIT_PER_HOUR=100`, and `JOIN_LIMIT_PER_10_MIN=150` using `pnpm start:preview`. Set `COSHOP_TEST_URL` to point the browser suite at a different isolated server. Vercel's assets-only command is `node scripts/build.mjs --assets-only`, with output in `dist/client`.
@@ -56,14 +57,24 @@ See the [deployment runbook](docs/portfolio-preview.md) for preview isolation an
 
 - [Reproduce the three-shopper check and open the Playwright report](docs/evidence/reproduction.md).
 - [Measure local share convergence and inspect the raw trials](docs/evidence/benchmark.md).
+- [Load-test 200 rooms with 1,000 shoppers, and see what one fix changed](docs/evidence/load-test.md).
 - [Trace a rate-limit response from symptom to recovery](docs/evidence/diagnosis.md).
 
 Sharing records an exact variant in the room. An explicit add changes the bag. The [room command handling](server/rooms.js), [sharing implementation](server/hold-ups.js), and [browser regressions](tests/design.spec.js) show how the two actions stay separate.
 
 ## Reconnection and release checks
 
-On reconnect, the client takes the authoritative room snapshot. If an in-flight bag update timed out offline, CoShop asks the shopper to review the bag because the server may already have accepted it. The client does not replay that update.
+A bag edit (add, lower or remove) is saved in the browser before it is sent and stays saved until the room answers. After a dropped connection or a reload, the client takes the authoritative room snapshot, then resends whatever is still saved, oldest first, with the same request ID. The room ignores an ID it has already applied, so an edit whose acknowledgement was lost is not counted twice. If the room refuses a saved edit, CoShop drops it and says which one and why. An expired room or a lost seat clears them. See [the saved-edit store](client/saved-edits.js), [the queue](react/bag-model.js) and [the tests against both runtimes](tests/saved-edits-rooms.test.mjs).
+
+Limits of saved edits:
+
+- A shopper can't start an edit while disconnected. Only edits already made are saved and resent.
+- They belong to one browser, room and member, up to 40 at a time and for one day. They are sent only when that browser has the room open. If their tab was closed, another open tab sends them when the shopper switches to it, or when it next connects.
+- If the browser can't save, because storage is blocked or full, the edit is still sent and is resent after a reconnect, but a reload loses it. CoShop asks the shopper to keep the page open.
+- An edit that three open connections in a row never answer is dropped with a message.
+- Two tabs can both send the same saved edit. The request ID makes the second one harmless.
+- Shares, chat messages and ratings are not saved this way. They are retried for 15 seconds while the page stays open.
 
 The merged release PR, [#4](https://github.com/SPatel2133/coshop/pull/4), landed as `690bafb`. [GitHub Actions run 44613023260](https://github.com/SPatel2133/coshop/actions/runs/44613023260) passed the test and browser jobs on that commit. The PR description keeps the earlier evidence for reviewed candidate `bab8a1d` and its own run. See also the [architecture notes](docs/launch/architecture.md) and the [supervised Shopify test procedure](docs/shopify-live-verification.md).
 
-**Hosted backend status.** The public frontend serves release `690bafb`. The production Worker still runs an earlier backend, recorded in its deployment note as `86d9112`. These release changes have not been rolled out yet: checkout resume and room-storage migration 0008, replaying an already-committed bag change while checkout is locked, generic `SERVER_ERROR` responses, and webhook outcome logging. Persisted Worker logs stay off until approved separately. The sample demo path doesn't use any of them. Once a backend from this branch is live, `GET /api/version` on the Worker reports its build commit.
+**Hosted status.** The [rollout runbook](docs/launch/backend-rollout.md) records that the public frontend and the production Worker were both built from `28ab8e8`, released on 2026-11-20. That release does not include saved bag edits or the cheaper presence check from the [load test](docs/evidence/load-test.md). They don't depend on each other, so either can be released first. Persisted Worker logs stay off until approved separately. `GET /api/version` on the Worker reports its build commit.

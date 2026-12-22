@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { Rooms } from "../server/rooms.js";
 import { nodeStore, migrate } from "../server/storage.js";
 import { configuration } from "../server/config.js";
-import { presenceChanges } from "../server/realtime.js";
+import { mayHavePresenceNews, presenceChanges } from "../server/realtime.js";
 import { resolveLocation } from "../client/presence.js";
 const schemas = await Promise.all(
   [
@@ -260,6 +260,82 @@ test("presence deltas contain only changed people; routine heartbeats do not fan
     ).length,
     2,
   );
+});
+test("skipping the room rebuild after an edit or activity never changes what shoppers are sent", (t) => {
+  // Two caches see the same random session. One looks for presence news after
+  // every message, as the server once did. The other looks only when it must.
+  let looked = 0,
+    skipped = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    let state = seed * 7919;
+    const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    const pick = (list) => list[Math.floor(random() * list.length)];
+    const { rooms, id, maya, sam, tick, now } = setup(t);
+    const priya = rooms.join(id, { name: "Priya", avatar: "sky" }, "priya");
+    const people = [
+      { key: "maya", id: maya.id, sockets: ["maya-socket"] },
+      { key: "sam", id: sam.id, sockets: ["sam-socket"] },
+      { key: "priya", id: priya.id, sockets: [] },
+    ];
+    const always = new Map(),
+      sparing = new Map();
+    const look = (cache) =>
+      presenceChanges(rooms.snapshot(id), cache, rooms.nextChange(id));
+    const lookBoth = () => assert.deepEqual(look(sparing), look(always));
+    let sockets = 0;
+    const connect = (person) => {
+      const socket = "socket-" + ++sockets;
+      rooms.connect(id, person.key, socket);
+      person.sockets.push(socket);
+      lookBoth();
+    };
+    connect(people[2]);
+    for (let step = 0; step < 1200; step++) {
+      // Often just around the 30-second idle mark, sometimes long gaps.
+      tick(pick([0, 1, 40, 700, 4000, 9999, 14999, 29999, 30000, 64000]));
+      const { stale } = rooms.sweep(id);
+      for (const person of people)
+        person.sockets = person.sockets.filter((socket) => !stale.includes(socket));
+      if (stale.length) lookBoth();
+      const person = pick(people);
+      if (!person.sockets.length) {
+        if (random() < 0.5) connect(person);
+        continue;
+      }
+      const socket = pick(person.sockets);
+      const action = random();
+      if (action < 0.03) connect(person);
+      else if (action < 0.06) {
+        rooms.disconnect(id, socket);
+        person.sockets = person.sockets.filter((other) => other !== socket);
+        lookBoth();
+      } else if (action < 0.15) {
+        if (rooms.publishView(id, socket, view(), crypto.randomUUID()).accepted) lookBoth();
+      } else if (action < 0.4) rooms.heartbeat(id, socket);
+      else {
+        if (action < 0.6) rooms.heartbeat(id, socket, true);
+        else if (
+          !rooms.shopCommand(id, socket, {
+            type: "bag_change",
+            action: pick(["add", "decrease"]),
+            variantId: pick(["audio-0", "bag-1", "watch-0"]),
+            requestId: crypto.randomUUID(),
+          }).notification
+        )
+          continue;
+        const expected = look(always);
+        if (mayHavePresenceNews(sparing, id, person.id, now())) {
+          looked++;
+          assert.deepEqual(look(sparing), expected);
+        } else {
+          skipped++;
+          assert.deepEqual(expected, { membershipChanged: false, messages: [] });
+        }
+      }
+    }
+  }
+  assert.ok(looked > 100 && skipped > 100, `looked ${looked}, skipped ${skipped}`);
+  assert.equal(mayHavePresenceNews(new Map(), "room", "anyone", 0), true, "nothing known yet");
 });
 test("peek resolution handles removed items and keeps exact unavailable variants", () => {
   const products = [

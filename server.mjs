@@ -20,6 +20,7 @@ import { catalog } from "./catalog.mjs";
 import { discussionFor, isDiscussion } from "./server/discussion.js";
 import { consume, rateKey } from "./server/abuse.js";
 import {
+  mayHavePresenceNews,
   parseMessage,
   errorMessage,
   stateMessage,
@@ -140,7 +141,11 @@ function broadcast(id, deltaOnly = false) {
   let message;
   try {
     message = stateMessage(rooms, id);
-    const changes = presenceChanges(message.room, presenceCache);
+    const changes = presenceChanges(
+      message.room,
+      presenceCache,
+      rooms.nextChange(id),
+    );
     if (deltaOnly && !changes.membershipChanged) {
       for (const delta of changes.messages)
         for (const [ws, c] of clients)
@@ -157,6 +162,10 @@ function broadcast(id, deltaOnly = false) {
       ws.send(JSON.stringify({ ...message, me: c.person }));
       if (message.code === "ROOM_EXPIRED") ws.close(4004, "Room expired");
     }
+}
+function broadcastNews({ roomId, person }) {
+  if (mayHavePresenceNews(presenceCache, roomId, person, Date.now()))
+    broadcast(roomId, true);
 }
 const fail = (error) =>
   json(
@@ -312,7 +321,7 @@ server.on("upgrade", async (req, socket, head) => {
             rooms.heartbeat(roomId, c.id, activity);
             if (activity) {
               c.lastActivity = Date.now();
-              broadcast(roomId, true);
+              broadcastNews(c);
             } else
               ws.send(JSON.stringify({ type: "pong", serverTime: Date.now() }));
           } else if (message.type === "view") {
@@ -343,7 +352,7 @@ server.on("upgrade", async (req, socket, head) => {
                       discussionFor(result.notification, member.person),
                     ),
                   );
-              broadcast(roomId, true);
+              broadcastNews(c);
             }
             ws.send(JSON.stringify(result.ack));
           } else if (message.type === "resync")

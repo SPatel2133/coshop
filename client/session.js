@@ -1,6 +1,7 @@
 const query = new URLSearchParams(location.search);
 export const guest = query.get("guest");
-let storage;
+// Membership and unsent bag edits share one store: neither is any use alone.
+export let storage;
 try {
   storage = guest ? sessionStorage : localStorage;
 } catch {

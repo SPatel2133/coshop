@@ -57,7 +57,7 @@ export class RoomConnection {
       // Browsers may freeze a page in their back/forward cache instead of
       // destroying it. Explicitly close its socket so friends see the exit.
       this.generation++;
-      this.ready = false;
+      this.lost();
       clearTimeout(this.retryTimer);
       clearInterval(this.heartbeatTimer);
       this.clearViewTimers();
@@ -73,13 +73,28 @@ export class RoomConnection {
     addEventListener("pageshow", this.pageShow);
     document.addEventListener("visibilitychange", this.visible);
   }
+  // A bag change belongs to one socket. Hand back whatever this one leaves
+  // unanswered; the saved queue resends it, in order, on the next.
+  lost() {
+    this.ready = false;
+    for (const [id, pending] of this.commands) {
+      if (pending.message.type !== "bag_change") continue;
+      clearTimeout(pending.timer);
+      this.commands.delete(id);
+      pending.reject(
+        Object.assign(new Error("The connection was lost."), {
+          code: "DISCONNECTED",
+        }),
+      );
+    }
+  }
   connect() {
+    this.lost();
     if (this.stopped || !navigator.onLine) {
       this.onStatus(false);
       return;
     }
     const generation = ++this.generation;
-    this.ready = false;
     this.onStatus(false);
     const url = roomUrl("/api/rooms/" + this.invite + "/socket");
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -118,9 +133,10 @@ export class RoomConnection {
         }
         this.onState(message);
         if (firstSnapshot) {
+          // Older commands first, and before onReady issues any of its own.
+          this.flushCommands();
           this.onReady();
           this.flushView();
-          this.flushCommands();
         }
       } else if (
         ["hold_up", "reaction", "discussion", "bag_changed"].includes(
@@ -166,7 +182,7 @@ export class RoomConnection {
       clearInterval(this.heartbeatTimer);
       this.clearViewTimers();
       this.inFlightView = null;
-      this.ready = false;
+      this.lost();
       this.onStatus(false);
       // An HTTP request distinguishes expired/full/invalid sessions from a lost
       // network connection, since browsers hide failed upgrade response bodies.
@@ -233,6 +249,8 @@ export class RoomConnection {
           { code: "COMMAND_TIMEOUT" },
         ),
       );
+      // The socket was open throughout, so stop trusting it.
+      if (pending.message.type === "bag_change") this.retry();
       return;
     }
     // An acknowledgement may be lost after the server commits. Keep its ID.

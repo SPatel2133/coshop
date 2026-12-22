@@ -29,4 +29,6 @@ The independent verifier ran these probes at integration candidate `cfa00e7bac78
 
 The user approved the focused UI changes. At integration candidate `b6fa7f35466301883d0998e378d0aa35d30deed3`, the client still has no durable outgoing command queue and never replays an ambiguous add. Instead, if a bag command times out while offline, the first authoritative snapshot after reconnect shows the cautious message “Review your bag; an update was interrupted.” The message does not claim the add failed, persists until the shopper's next action, and does not return on a later reload.
 
+That was the behavior at `b6fa7f3`. Unanswered bag edits are now saved and resent; see [the README](../../README.md#reconnection-and-release-checks).
+
 An independent >17-second WebSocket-outage retest ran twice at `b6fa7f3`: a server-accepted add with a lost acknowledgement converged once without duplication, while a never-sent add was not replayed. In both cases the bags converged, identity was retained, and the same cautious review notice appeared only after reconnect. The 31-test browser suite and the associated 89-test repository suite passed in CI. Desktop motion preserves the approved direction and reduced-motion behavior.
