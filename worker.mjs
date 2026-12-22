@@ -18,6 +18,7 @@ import { discussionFor, isDiscussion } from "./server/discussion.js";
 import { rateKey, consume } from "./server/abuse.js";
 import {
   errorMessage,
+  mayHavePresenceNews,
   parseMessage,
   stateMessage,
   presenceChanges,
@@ -76,7 +77,11 @@ export class RoomObject extends DurableObject {
   }
   broadcast(id, deltaOnly = false) {
     const room = this.rooms.snapshot(id);
-    const changes = presenceChanges(room, this.presenceCache);
+    const changes = presenceChanges(
+      room,
+      this.presenceCache,
+      this.rooms.nextChange(id),
+    );
     for (const ws of this.ctx.getWebSockets()) {
       const c = ws.deserializeAttachment();
       if (!c?.person || ws.readyState !== 1) continue;
@@ -89,6 +94,10 @@ export class RoomObject extends DurableObject {
         ws.close(4004, "Room expired");
       }
     }
+  }
+  broadcastNews({ roomId, person }) {
+    if (mayHavePresenceNews(this.presenceCache, roomId, person, Date.now()))
+      this.broadcast(roomId, true);
   }
   async erase() {
     this.erased = true;
@@ -212,7 +221,7 @@ export class RoomObject extends DurableObject {
         this.rooms.heartbeat(c.roomId, c.id, activity);
         if (activity) {
           c.lastActivity = Date.now();
-          this.broadcast(c.roomId, true);
+          this.broadcastNews(c);
         } else
           ws.send(JSON.stringify({ type: "pong", serverTime: Date.now() }));
         ws.serializeAttachment(c);
@@ -241,7 +250,7 @@ export class RoomObject extends DurableObject {
                 JSON.stringify(discussionFor(result.notification, person)),
               );
           }
-          this.broadcast(c.roomId, true);
+          this.broadcastNews(c);
         }
         ws.send(JSON.stringify(result.ack));
       } else if (message.type === "resync")

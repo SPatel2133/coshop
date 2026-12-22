@@ -104,32 +104,35 @@ for (const worker of [false, true])
           m.participant.away,
       );
       assert.equal(idle.participant.view.productId, "audio");
-      const oldLength = b.messages.length;
-      a.ws.send(JSON.stringify({ type: "activity" }));
-      for (
-        let n = 0;
-        n < 100 &&
-        !b.messages
-          .slice(oldLength)
-          .some(
-            (m) =>
-              m.type === "presence" &&
-              m.participant.id === room.me &&
-              !m.participant.away,
-          );
-        n++
-      )
-        await delay(20);
-      assert.ok(
-        b.messages
-          .slice(oldLength)
-          .some(
-            (m) =>
-              m.type === "presence" &&
-              m.participant.id === room.me &&
-              !m.participant.away,
-          ),
-      );
+      // Any interaction, a bag edit included, brings an idle shopper back.
+      const friendSees = async (from, away) => {
+        const seen = () =>
+          b.messages
+            .slice(from)
+            .some(
+              (m) =>
+                m.type === "presence" &&
+                m.participant.id === room.me &&
+                m.participant.away === away,
+            );
+        for (let n = 0; n < 150 && !seen(); n++) await delay(20);
+        assert.ok(seen(), away ? "went idle" : "came back");
+        return b.messages.length;
+      };
+      let seen = 0;
+      for (const wake of [
+        { type: "activity" },
+        {
+          type: "bag_change",
+          action: "add",
+          variantId: "audio-1",
+          requestId: crypto.randomUUID(),
+        },
+      ]) {
+        seen = await friendSees(seen, true);
+        a.ws.send(JSON.stringify(wake));
+        seen = await friendSees(seen, false);
+      }
       b.ws.close();
       await a.wait(
         (m) =>
