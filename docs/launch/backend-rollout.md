@@ -1,18 +1,18 @@
 # Production backend rollout
 
-This runbook releases the CoShop room backend to the production Cloudflare Worker. Every step that changes production needs explicit approval first.
+This runbook releases the CoShop room backend to the production Cloudflare Worker. Every step that changes production needs explicit approval first. Merging to `main` is one of those steps, because it publishes the site.
 
 - **Target:** Worker `coshop`, using the top-level Wrangler environment (`--env=`). Its public origin is `https://coshop.coshop-portfolio-2133.workers.dev`.
 - **Never target** `portfolio-preview` (`coshop-portfolio-preview`). Preview has its own room storage, abuse-limit storage, signing secret and origins.
-- **Frontend:** Vercel serves the frontend separately. Leave it out of a backend rollout unless the frontend bundle changed. If it did, see [Release the frontend](#release-the-frontend).
+- **Frontend:** Vercel publishes the site each time something merges to `main`, so it isn't a step in a backend rollout. If the site needs a Worker change to work, release the Worker first. See [Release the frontend](#release-the-frontend).
 
 ## Production state
 
-Recorded 2026-12-22, after releasing `da2951f`, from Wrangler, the Vercel CLI and public HTTP. Update this table and the rollback commands after every release.
+Recorded 2026-12-22, after releasing `da2951f`, from Wrangler, the Vercel CLI and public HTTP. Update this table and the Worker rollback command after every Worker release.
 
 | Item | Value |
 | --- | --- |
-| Frontend | `https://trycoshop.vercel.app/` serves `index-CUIz0GO4.js` and `index-g4cDBWjh.css`, built from `da2951f` with `VITE_ROOM_BACKEND_ORIGIN` set to the Worker. It is Vercel deployment `dpl_GxivYqM2WmmQnpBPqZ3m8d926rwL` in project `coshop-portfolio-preview`. The previous one is `dpl_Dgifn7mHfuCMnUnRjd4gRP5HV4nD` (`28ab8e8`). |
+| Frontend | Vercel project `coshop-portfolio-preview` builds `https://trycoshop.vercel.app/` from `main` on every merge, with `VITE_ROOM_BACKEND_ORIGIN` stored for Production. The site's files last changed in `da2951f`: `index-CUIz0GO4.js` and `index-g4cDBWjh.css`. |
 | Active Worker version | `bc277971-d9f4-480d-b47f-9489b42c88b8` at 100% of traffic, released from `da2951f` on 2026-12-22; `GET /api/version` reports that commit. The previous release is `41f35bc0-070c-4255-9522-f8e5d39610d1` (`28ab8e8`), before it `b54ddaa4-c28d-4773-a921-3b9bcaeae8cb` (`e6d9249`), and before that `5a68859d-3695-4032-b909-1c250e62fc2e` (`86d9112`). |
 | Room storage | `ROOMS` binds to the `coshop` script's `RoomObject` SQLite Durable Object namespace. |
 | Rate limits | `ABUSE_LIMITS` binds to the `coshop` script's `AbuseObject` SQLite Durable Object namespace. |
@@ -123,9 +123,22 @@ This runs the same command without `--dry-run`. The new version gets 100% of tra
 
 ## Release the frontend
 
-The Vercel project stores no production variables, so every production build must be given the Worker's address. Without it the site looks for a backend on its own address and can't open a room.
+Merging to `main` releases the site. The Vercel project `coshop-portfolio-preview`, which is the live site despite its name, has been connected to this repository since 2026-12-22. It builds every push to `main` and puts the result on both public addresses, `trycoshop.vercel.app` and `coshop-portfolio-preview.vercel.app`.
 
-Use a fresh checkout of the approved SHA:
+- **Merge only after `test` and `browser` pass.** Vercel doesn't wait for GitHub Actions.
+- **Release the Worker first.** It is still deployed by hand. If a site change needs a new Worker, put the Worker change in its own pull request, merge and deploy that, then merge the site change.
+- **Keep the stored variable.** `VITE_ROOM_BACKEND_ORIGIN` holds the Worker's address and is saved in the Vercel project for Production. Without it the build still passes, but the site looks for a backend on its own address and can't open a room.
+- **Previews can't open rooms.** Vercel also builds a preview of each pull request. The variable isn't set for previews, and the Worker only accepts the two public addresses.
+
+To see which build is live:
+
+```sh
+npx vercel inspect trycoshop.vercel.app --scope s668pate-7365
+```
+
+### By hand
+
+If the connection to GitHub isn't working, release from a fresh checkout of the approved SHA. This is how `da2951f` went out:
 
 ```sh
 npx vercel link --yes --project coshop-portfolio-preview --scope s668pate-7365
@@ -160,14 +173,17 @@ pnpm exec wrangler rollback 41f35bc0-070c-4255-9522-f8e5d39610d1 \
   --name coshop --message "Roll back to 28ab8e8"
 ```
 
-Roll the frontend back to its previous deployment:
+Roll the site back to the build before the live one. The first command lists production builds, newest first:
 
 ```sh
-npx vercel rollback dpl_Dgifn7mHfuCMnUnRjd4gRP5HV4nD --scope s668pate-7365
+npx vercel ls coshop-portfolio-preview --environment production --scope s668pate-7365
+npx vercel rollback <URL of the build before the live one> --scope s668pate-7365
 ```
 
-These commands have not been run on production. The combinations they lead to were rehearsed locally.
+Neither rollback has been run on production. The old and new combinations of Worker and site were rehearsed locally.
 
+- **A site rollback goes back one build.** That is the limit on the current Vercel plan, and every merge makes a new build, even for docs. To undo an older change, revert it on `main`; merging the revert publishes the old code.
+- **A site rollback pauses automatic releases.** Merges stop going live until a build is promoted. Once `main` is fixed, publish its newest build with `npx vercel promote <URL> --yes --scope s668pate-7365`.
 - **Data is not rolled back.** Migration 0008 stays applied, and so do any room changes made in the meantime. `28ab8e8`, `e6d9249` (`b54ddaa4-…`) and the older `86d9112` (`5a68859d-…`) all run on schema 8 storage.
 - **`/api/version` reports the rolled-back commit.** Only rolling back to `5a68859d-…` (`86d9112`) makes it return 404.
 - **Each part rolls back alone.** A backend rollback doesn't need a Vercel change, or the other way round.
