@@ -18,6 +18,10 @@ test("bag keeps historical items, flags missing prices, rolls back rejected edit
     "hold_ups",
     "shared_finds",
     "discussion",
+    "storefront",
+    "haul",
+    "checkout_resume",
+    "refused_edits",
   ].entries())
     migrate(
       store,

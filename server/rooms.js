@@ -534,10 +534,15 @@ export class Rooms {
               message.requestId,
               id,
             ).length;
+          const refusal =
+            !replay &&
+            typeof message.requestId === "string" &&
+            this.bag.refusal(id, connection.participant_id, message.requestId);
+          if (refusal) throw refusal;
           if (!replay && this.checkout?.active(id))
             throw new RoomError(
               "CHECKOUT_BUSY",
-              "The shared bag is locked while someone checks out.",
+              "Someone was checking out, so the shared bag was locked.",
               409,
             );
           return this.roomBag(id).command(
@@ -581,6 +586,8 @@ export class Rooms {
       });
     } catch (error) {
       if (!(error instanceof RoomError)) throw error;
+      if (message.type === "bag_change")
+        this.bag.refuse(id, connection.participant_id, message.requestId, error);
       return {
         ack: {
           type: "command_ack",

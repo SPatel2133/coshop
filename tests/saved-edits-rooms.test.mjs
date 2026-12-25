@@ -155,6 +155,31 @@ for (const worker of [false, true])
         open.close();
       });
 
+      await t.test("a refused edit stays refused when a copy of it arrives late", async (t) => {
+        const { maya, path, quantities } = await newRoom(t, base);
+        const sam = (await api(base, path + "/join", { name: "Sam", avatar: "rose" })).data;
+        // Maya's page has given up on a quiet connection and opened another. The
+        // room still has both, and data sent on the first can still arrive.
+        const clients = [maya, maya, sam].map(({ token }) => socket(base, maya.invite, token));
+        const [abandoned, current, friend] = clients;
+        t.after(() => clients.forEach(({ ws }) => ws.terminate()));
+        await Promise.all(clients.map(({ wait }) => wait(({ type }) => type === "state")));
+        const send = ({ ws, wait }, action, fields = {}) => {
+          const requestId = fields.requestId ?? crypto.randomUUID();
+          ws.send(JSON.stringify({ type: "bag_change", action, variantId: "audio-0", ...fields, requestId }));
+          return wait((message) => message.type === "command_ack" && message.requestId === requestId);
+        };
+        await send(current, "add");
+        await send(friend, "add");
+        const remove = { requestId: crypto.randomUUID(), expectedQuantity: 1 };
+        const refused = await send(current, "remove", remove);
+        assert.equal(refused.code, "BAG_CHANGED");
+        // She lowers it by one instead, so the bag now matches the old request.
+        assert.equal((await send(current, "decrease")).bag.totalQuantity, 1);
+        assert.deepEqual(await send(abandoned, "remove", remove), refused);
+        assert.deepEqual(await quantities(), { "audio-0": 1 });
+      });
+
       await t.test("an edit the room refuses is dropped and explained", async (t) => {
         const { maya, path, quantities, add, line } = await newRoom(t, base);
         const sam = (await api(base, path + "/join", { name: "Sam", avatar: "rose" })).data;
@@ -214,4 +239,19 @@ test("an expired room clears its saved edits, on reload and while open", { timeo
   assert.equal(savedEdits().length, 1);
   await until(() => expired(tab.state()), "the open room to expire");
   assert.equal(savedEdits().length, 0);
+});
+
+test("a shopper whose reconnect is limited stays in the room and keeps their unsent edit", { timeout: 30000 }, async (t) => {
+  // Opening the page spends two. The first reconnect gets one more, and no further.
+  const { base } = await launch(t, false, { TEST_PORT: "14373", JOIN_LIMIT_PER_10_MIN: "3" });
+  const { add } = await newRoom(t, base);
+  const tab = await openTab(t);
+  wire.loseSent = isEdit;
+  add(tab, "audio-0");
+  for (const ws of wire.sockets) ws.terminate();
+  await until(() => tab.toasts.some((toast) => /^Too many reconnects from this network\. Trying again in/.test(toast)), "the limit to be explained");
+  assert.equal(tab.state().screen, "room");
+  assert.equal(tab.state().online, false);
+  assert.equal(savedEdits().length, 1);
+  tab.close();
 });

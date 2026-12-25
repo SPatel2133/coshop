@@ -51,7 +51,10 @@ export class RoomConnection {
       this.onStatus(false);
     };
     this.visible = () => {
-      if (!document.hidden && !this.ready) this.retry();
+      if (document.hidden) return;
+      // A phone that wakes up may be holding a connection that died while it slept.
+      if (this.ready) this.beat();
+      else this.retry();
     };
     this.pageHide = () => {
       // Browsers may freeze a page in their back/forward cache instead of
@@ -99,8 +102,9 @@ export class RoomConnection {
     const url = roomUrl("/api/rooms/" + this.invite + "/socket");
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = (this.socket = new WebSocket(url));
+    let over = false;
     const deadline = setTimeout(() => {
-      if (!this.ready) socket.close();
+      if (!this.ready) abandon();
     }, 12000);
     socket.onopen = () => {
       if (generation === this.generation)
@@ -123,13 +127,7 @@ export class RoomConnection {
           this.attempt = 0;
           this.onStatus(true);
           clearInterval(this.heartbeatTimer);
-          this.heartbeatTimer = setInterval(() => {
-            if (Date.now() - this.lastReply > this.interval * 2.5) {
-              socket.close();
-              return;
-            }
-            this.send({ type: "heartbeat" });
-          }, this.interval);
+          this.heartbeatTimer = setInterval(() => this.beat(), this.interval);
         }
         this.onState(message);
         if (firstSnapshot) {
@@ -176,9 +174,10 @@ export class RoomConnection {
       }
     };
     socket.onerror = () => {};
-    socket.onclose = async () => {
+    const closed = async () => {
       clearTimeout(deadline);
-      if (generation !== this.generation || this.stopped) return;
+      if (over || generation !== this.generation || this.stopped) return;
+      over = true;
       clearInterval(this.heartbeatTimer);
       this.clearViewTimers();
       this.inFlightView = null;
@@ -186,6 +185,7 @@ export class RoomConnection {
       this.onStatus(false);
       // An HTTP request distinguishes expired/full/invalid sessions from a lost
       // network connection, since browsers hide failed upgrade response bodies.
+      let wait = 0;
       if (navigator.onLine) {
         try {
           await this.checkSession();
@@ -197,15 +197,38 @@ export class RoomConnection {
             error.code !== "NETWORK"
           )
             this.onError(error);
+          // Asking again any sooner would only be turned away too.
+          if (error.code === "RATE_LIMITED") wait = (error.retryAfter ?? 60) * 1000;
         }
       }
       if (this.stopped || generation !== this.generation || !navigator.onLine)
         return;
       const delay =
+        wait +
         Math.min(15000, 500 * 2 ** Math.min(this.attempt++, 5)) *
-        (0.8 + Math.random() * 0.4);
+          (0.8 + Math.random() * 0.4);
       this.retryTimer = setTimeout(() => this.connect(), delay);
     };
+    socket.onclose = closed;
+    // After close(), a browser waits for the other side to agree. On a connection
+    // that has gone silent that took Chrome 60 seconds, all of them spent showing
+    // an old bag as if it were live. So don't wait to be told.
+    const abandon = (this.abandon = () => {
+      socket.close();
+      closed();
+    });
+  }
+  // Asks the room for a sign of life. If nothing at all arrives, the connection is
+  // dead. The time since the last message proves nothing by itself: a hidden tab's
+  // timers may run as rarely as once a minute.
+  beat() {
+    const sent = Date.now();
+    const { abandon } = this;
+    this.send({ type: "heartbeat" });
+    this.beatTimer = setTimeout(
+      () => this.lastReply < sent && abandon(),
+      Math.min(10000, this.interval),
+    );
   }
   send(message) {
     if (this.ready && this.socket?.readyState === WebSocket.OPEN) {
@@ -310,6 +333,7 @@ export class RoomConnection {
     this.generation++;
     clearTimeout(this.retryTimer);
     clearInterval(this.heartbeatTimer);
+    clearTimeout(this.beatTimer);
     this.clearViewTimers();
     this.inFlightView = null;
     for (const pending of this.commands.values()) {

@@ -145,12 +145,9 @@ test("a key removed by another tab during the read does not hide the rest", () =
   assert.deepEqual(saved.load("room:me").edits.map(({ id }) => id), ["a"]);
 });
 
-test("an edit that three open connections ignore is given up on and explained", async (t) => {
+// Connections that stay open and never answer, or report that they closed.
+function silentSockets(t) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
-  const tick = async (ms) => {
-    t.mock.timers.tick(ms);
-    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
-  };
   const sockets = [];
   const real = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
   class SilentSocket {
@@ -164,14 +161,124 @@ test("an edit that three open connections ignore is given up on and explained", 
       this.sent.push(JSON.parse(text));
     }
     close() {
-      this.readyState = 3;
+      this.readyState = 2;
     }
     state() {
       this.onmessage({ data: JSON.stringify({ type: "state", room: { id: "room", bag: empty }, me: "me" }) });
     }
   }
   Object.defineProperty(globalThis, "WebSocket", { value: SilentSocket, configurable: true });
+  t.after(() => Object.defineProperty(globalThis, "WebSocket", real));
   location.origin = "http://test.local";
+  const tick = async (ms) => {
+    t.mock.timers.tick(ms);
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  };
+  return { sockets, tick };
+}
+
+function connectionTo(t, statuses) {
+  const connection = new RoomConnection({
+    invite: "invite",
+    token: "token",
+    interval: 20000,
+    onState() {},
+    onStatus: (online) => statuses.push(online),
+    onError: (error) => assert.fail(error.message),
+    checkSession: async () => ({}),
+  });
+  t.after(() => connection.stop());
+  connection.connect();
+  return connection;
+}
+
+test("a hidden tab keeps a healthy connection, and replaces a dead one soon after it wakes", async (t) => {
+  const { sockets, tick } = silentSockets(t);
+  // Browsers run a hidden tab's timers as rarely as once a minute.
+  let timer;
+  t.mock.method(globalThis, "setInterval", (run) => (timer = run));
+  const statuses = [];
+  const connection = connectionTo(t, statuses);
+  sockets[0].state();
+  for (let minute = 0; minute < 5; minute++) {
+    await tick(60000);
+    timer();
+    sockets[0].onmessage({ data: '{"type":"pong"}' });
+  }
+  assert.equal(sockets.length, 1);
+  assert.deepEqual(statuses, [false, true]);
+
+  await tick(600000);
+  connection.visible();
+  await tick(9000);
+  assert.equal(statuses.at(-1), true, "a slow answer is still an answer");
+  await tick(1000);
+  assert.equal(statuses.at(-1), false);
+  await tick(1000);
+  assert.equal(sockets.length, 2);
+});
+
+test("a connection that goes silent is replaced without waiting for it to close", async (t) => {
+  const { sockets, tick } = silentSockets(t);
+  const statuses = [];
+  connectionTo(t, statuses);
+  sockets[0].state();
+  assert.equal(statuses.at(-1), true);
+  // One heartbeat goes out, and nothing comes back.
+  await tick(20000);
+  assert.equal(statuses.at(-1), true);
+  await tick(10000);
+  assert.equal(statuses.at(-1), false, "the shopper is told, not shown an old bag");
+  await tick(1000);
+  assert.equal(sockets.length, 2);
+
+  // One that opens but never greets the page gets the same treatment, and the
+  // first one finally closing changes nothing.
+  await tick(12000);
+  await tick(2000);
+  assert.equal(sockets.length, 3);
+  sockets[0].onclose?.();
+  sockets[2].state();
+  assert.equal(statuses.at(-1), true);
+  await tick(5000);
+  assert.equal(sockets.length, 3);
+});
+
+test("a replaced connection's timers leave the new one alone", async (t) => {
+  const { sockets, tick } = silentSockets(t);
+  const statuses = [];
+  const connection = connectionTo(t, statuses);
+  await tick(6000);
+  connection.retry();
+  assert.equal(sockets.length, 2);
+  // The first connection's deadline passes while the second is still opening.
+  await tick(6500);
+  sockets[1].state();
+  assert.equal(statuses.at(-1), true);
+  await tick(5000);
+  assert.equal(sockets.length, 2);
+});
+
+test("a limited reconnect waits as long as the server asks, then tries by itself", async (t) => {
+  const { sockets, tick } = silentSockets(t);
+  const errors = [];
+  const connection = connectionTo(t, []);
+  connection.onError = (error) => errors.push(error.code);
+  connection.checkSession = async () => {
+    throw Object.assign(new Error("Too many attempts."), { code: "RATE_LIMITED", retryAfter: 120 });
+  };
+  sockets[0].state();
+  sockets[0].onclose();
+  await tick(0);
+  await tick(119000);
+  assert.equal(sockets.length, 1);
+  await tick(2000);
+  assert.equal(sockets.length, 2);
+  assert.deepEqual(errors, ["RATE_LIMITED"]);
+});
+
+test("an edit that three open connections ignore is given up on and explained", async (t) => {
+  const { sockets, tick } = silentSockets(t);
   const shared = new MemoryStorage();
   const toasts = [];
   let view;
@@ -188,10 +295,7 @@ test("an edit that three open connections ignore is given up on and explained", 
     onError: (error) => assert.fail(error.message),
     checkSession: async () => ({}),
   });
-  t.after(() => {
-    connection.stop();
-    Object.defineProperty(globalThis, "WebSocket", real);
-  });
+  t.after(() => connection.stop());
   const edits = (ws) => ws.sent.filter(isEdit);
   connection.connect();
   sockets[0].state();

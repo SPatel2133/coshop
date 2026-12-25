@@ -90,42 +90,59 @@ async function freePort() {
 }
 
 // The local Cloudflare runtime: `wrangler dev` with real Durable Objects, and
-// its storage in a directory that is deleted afterwards.
+// its storage in a directory that is deleted afterwards. `run` can also crash it
+// and start it again on the same storage.
 export async function withWorker(run, vars = {}) {
   if (!existsSync(join(root, "dist/client/index.html")))
     await nodeCommand(["scripts/build.mjs", "--assets-only"]);
   const directory = await temporary("worker");
   const port = await freePort();
+  const base = "http://127.0.0.1:" + port;
   const bindings = {
     INVITE_SIGNING_SECRET: crypto.randomUUID() + crypto.randomUUID(),
     ...vars,
   };
-  const child = spawn(
-    process.execPath,
-    [
-      "node_modules/wrangler/bin/wrangler.js", "dev",
-      "--ip", "127.0.0.1", "--port", String(port),
-      "--inspector-port", String(await freePort()),
-      "--persist-to", directory,
-      ...Object.entries(bindings).flatMap(([key, value]) => ["--var", key + ":" + value]),
-    ],
-    {
-      cwd: root,
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-      stdio: "ignore",
-    },
-  );
-  const exited = once(child, "exit");
-  try {
-    const base = "http://127.0.0.1:" + port;
+  let child;
+  let exited;
+  async function start() {
+    child = spawn(
+      process.execPath,
+      [
+        "node_modules/wrangler/bin/wrangler.js", "dev",
+        "--ip", "127.0.0.1", "--port", String(port),
+        "--inspector-port", String(await freePort()),
+        "--persist-to", directory,
+        ...Object.entries(bindings).flatMap(([key, value]) => ["--var", key + ":" + value]),
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_REGISTRY_PATH: join(directory, "registry") },
+        stdio: "ignore",
+        // Its own process group, so a crash takes the whole runtime down at once.
+        detached: true,
+      },
+    );
+    exited = once(child, "exit");
     for (let attempt = 0; ; attempt++) {
       if (child.exitCode !== null) throw new Error("Local Worker exited during startup.");
       if ((await fetch(base + "/api/version").catch(() => null))?.ok) break;
       if (attempt === 100) throw new Error("Local Worker startup timed out.");
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    return await run(base, child.pid);
+  }
+  // No shutdown code runs. What was on disk at that moment is what is left.
+  async function crash() {
+    process.kill(-child.pid, "SIGKILL");
+    await exited;
+  }
+  const interrupted = () => process.exit(130);
+  const leaving = () => child.exitCode === null && child.signalCode === null && child.kill();
+  process.once("SIGINT", interrupted).once("exit", leaving);
+  try {
+    await start();
+    return await run(base, child.pid, { crash, start, storage: join(directory, "v3/do/coshop-RoomObject") });
   } finally {
+    process.off("SIGINT", interrupted).off("exit", leaving);
     child.kill();
     await exited;
     await rm(directory, { recursive: true, force: true, maxRetries: 5 });

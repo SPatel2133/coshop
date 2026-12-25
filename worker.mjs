@@ -7,6 +7,7 @@ import discussionSchema from "./drizzle/room-object/0005_discussion.sql";
 import storefrontSchema from "./drizzle/room-object/0006_storefront.sql";
 import haulSchema from "./drizzle/room-object/0007_haul.sql";
 import checkoutResumeSchema from "./drizzle/room-object/0008_checkout_resume.sql";
+import refusedEditsSchema from "./drizzle/room-object/0009_refused_edits.sql";
 import { configuration, RoomError } from "./server/config.js";
 import { verifyInvite, tokenHash, sameOrigin } from "./server/security.js";
 import { objectStore, migrate } from "./server/storage.js";
@@ -49,6 +50,7 @@ export class RoomObject extends DurableObject {
       migrate(this.store, storefrontSchema, 6);
       migrate(this.store, haulSchema, 7);
       migrate(this.store, checkoutResumeSchema, 8);
+      migrate(this.store, refusedEditsSchema, 9);
     });
     this.rooms = new Rooms(
       this.store,

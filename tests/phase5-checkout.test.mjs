@@ -99,6 +99,7 @@ const names = [
   "storefront",
   "haul",
   "checkout_resume",
+  "refused_edits",
 ];
 async function setup(t, haul = false) {
   let now = 100000;
