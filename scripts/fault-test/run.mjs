@@ -243,8 +243,11 @@ const report = await withWorker(
       writeFileSync(join(out, room.name + ".jsonl"), found.everything.map((entry) => JSON.stringify(entry) + "\n").join(""));
       return { name: room.name, operations: found.operations };
     });
-    // On a busy machine the server can take most of the run to come back.
-    if (edits.made < 5 * everyone.length) problems.push(`only ${edits.made} edits were made, too few to prove anything`);
+    // Two signs that the machine was too busy for this run to mean anything: hardly
+    // any edits, or a server that is slow to answer even on the watchers' own line.
+    const slowest = Math.max(...rooms.flatMap(({ watcher }) => watcher.log.map(({ at, call = at }) => (at - call) / 1e6)));
+    if (edits.made < 5 * everyone.length) problems.push(`inconclusive: only ${edits.made} edits were made`);
+    if (slowest > 3) problems.push(`inconclusive: the server itself took ${slowest.toFixed(1)} seconds to answer`);
     writeFileSync(join(out, "histories.json"), JSON.stringify(histories));
     return {
       ...provenance(),
