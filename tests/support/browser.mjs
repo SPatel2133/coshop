@@ -46,12 +46,12 @@ class BrowserSocket extends WebSocket {
   send(text) {
     const message = JSON.parse(text);
     if (message.type === "bag_change") wire.tried.push(message);
-    if (!wire.loseSent(message)) super.send(text);
+    if (!wire.loseSent(message, this)) super.send(text);
   }
   set onmessage(handler) {
     super.onmessage = (event) => {
       const message = JSON.parse(event.data);
-      if (wire.loseReceived(message)) return;
+      if (wire.loseReceived(message, this)) return;
       if (message.type === "command_ack" && message.bag) wire.answered.push(message);
       handler(event);
     };
