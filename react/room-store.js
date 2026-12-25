@@ -185,6 +185,14 @@ export function createRoomStore() {
   }
 
   function onError(error) {
+    // Someone already in the room stays in it, and reconnects when allowed.
+    if (error.code === "RATE_LIMITED" && connection) {
+      if (!error.retryAfter) return toast(error.message);
+      const minutes = Math.ceil(error.retryAfter / 60);
+      return toast(
+        `Too many reconnects from this network. Trying again in ${minutes === 1 ? "a minute" : minutes + " minutes"}.`,
+      );
+    }
     if (!terminal.has(error.code)) return toast(error.message);
     connection?.stop();
     connection = undefined;

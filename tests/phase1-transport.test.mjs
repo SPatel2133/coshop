@@ -213,6 +213,35 @@ for (const worker of [false, true])
     },
   );
 
+for (const worker of [false, true])
+  test(
+    `${worker ? "Cloudflare" : "Node"}: friends on one Wi-Fi can keep reconnecting under the limits the live site uses`,
+    { timeout: 30000 },
+    async (t) => {
+      const { base } = await launch(t, worker, {
+        TEST_PORT: worker ? "14353" : "14352",
+        JOIN_LIMIT_PER_10_MIN: undefined,
+      });
+      const host = (await api(base, "/api/rooms", { name: "Maya", avatar: "sage" })).data;
+      const path = "/api/rooms/" + host.invite;
+      const friends = [host];
+      while (friends.length < 5)
+        friends.push((await api(base, path + "/join", { name: "Friend", avatar: "sky" })).data);
+      // Ten times each, a phone wakes up: the page checks its session, then connects.
+      await Promise.all(
+        friends.map(async ({ token }) => {
+          for (let wake = 0; wake < 10; wake++) {
+            assert.equal((await api(base, path + "/session", {}, token)).status, 200);
+            const { ws, wait } = socket(base, host.invite, token);
+            await wait(({ type }) => type === "state");
+            ws.terminate();
+          }
+        }),
+      );
+      assert.equal((await api(base, path)).status, 200, "and someone new can still open the invite");
+    },
+  );
+
 test("Cloudflare split frontend preflight, CORS responses and WSS origin", { timeout: 30000 }, async (t) => {
   const origin = "https://coshop-preview.example";
   const outsider = "https://outside.example";

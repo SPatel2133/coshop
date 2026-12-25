@@ -240,3 +240,18 @@ test("an expired room clears its saved edits, on reload and while open", { timeo
   await until(() => expired(tab.state()), "the open room to expire");
   assert.equal(savedEdits().length, 0);
 });
+
+test("a shopper whose reconnect is limited stays in the room and keeps their unsent edit", { timeout: 30000 }, async (t) => {
+  // Opening the page spends two. The first reconnect gets one more, and no further.
+  const { base } = await launch(t, false, { TEST_PORT: "14373", JOIN_LIMIT_PER_10_MIN: "3" });
+  const { add } = await newRoom(t, base);
+  const tab = await openTab(t);
+  wire.loseSent = isEdit;
+  add(tab, "audio-0");
+  for (const ws of wire.sockets) ws.terminate();
+  await until(() => tab.toasts.some((toast) => /^Too many reconnects from this network\. Trying again in/.test(toast)), "the limit to be explained");
+  assert.equal(tab.state().screen, "room");
+  assert.equal(tab.state().online, false);
+  assert.equal(savedEdits().length, 1);
+  tab.close();
+});

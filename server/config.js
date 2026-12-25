@@ -41,7 +41,9 @@ export function configuration(env = {}) {
     heartbeatTimeout: positive(env, "HEARTBEAT_TIMEOUT_MS", 65000),
     presenceIdle: positive(env, "PRESENCE_IDLE_MS", 30000),
     createLimit: positive(env, "CREATE_LIMIT_PER_HOUR", 10),
-    joinLimit: positive(env, "JOIN_LIMIT_PER_10_MIN", 60),
+    // Everyone behind one address shares this, and a reconnect spends two. It
+    // lets a full room on one Wi-Fi reconnect every 20 seconds.
+    joinLimit: positive(env, "JOIN_LIMIT_PER_10_MIN", 600),
     shopify: {
       domain: env.SHOPIFY_STORE_DOMAIN || "",
       token: env.SHOPIFY_STOREFRONT_TOKEN || "",
