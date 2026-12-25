@@ -13,6 +13,11 @@ const schemas = await Promise.all(
     "0002_presence.sql",
     "0003_hold_ups.sql",
     "0004_shared_finds.sql",
+    "0005_discussion.sql",
+    "0006_storefront.sql",
+    "0007_haul.sql",
+    "0008_checkout_resume.sql",
+    "0009_refused_edits.sql",
   ].map((name) =>
     readFile(
       new URL("../drizzle/room-object/" + name, import.meta.url),

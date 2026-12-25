@@ -31,6 +31,7 @@ const names = [
   "storefront",
   "haul",
   "checkout_resume",
+  "refused_edits",
 ];
 
 // Fault-injectable Storefront fake: `onVariants` / `onCart` run before the
@@ -701,8 +702,8 @@ test("Node: verify-shopify drives the current room routes, and a signed paid web
     assert.doesNotMatch(report, /[a-f0-9]{8}-[a-f0-9]{4}-/);
 });
 
-test("a committed bag change replays its original ack after a checkout lease starts; new or altered changes stay locked", async (t) => {
-  const { rooms, room, start, bag } = await setup(t);
+test("a committed bag change replays its original ack after a checkout lease starts; refused ones stay refused after it ends", async (t) => {
+  const { rooms, room, maya, start, bag } = await setup(t);
   const requestId = crypto.randomUUID();
   const add = (shopper = "maya", options = {}) =>
     rooms.shopCommand(room, shopper + "-socket", {
@@ -727,6 +728,15 @@ test("a committed bag change replays its original ack after a checkout lease sta
   );
   assert.equal(refused("sam", { requestId: crypto.randomUUID() }), "CHECKOUT_BUSY");
   assert.equal(bag().totalQuantity, 1);
+
+  // Told the bag is locked, Maya adds the item again once the checkout ends. A
+  // late copy of her first try must not count as well.
+  const lockedOut = { requestId: crypto.randomUUID() };
+  assert.equal(refused("maya", lockedOut), "CHECKOUT_BUSY");
+  rooms.checkout.release(room, maya.id, rooms.checkout.active(room).id);
+  assert.ok(add("maya", { requestId: crypto.randomUUID() }).ack.ok);
+  assert.equal(refused("maya", lockedOut), "CHECKOUT_BUSY");
+  assert.equal(bag().totalQuantity, 2);
 });
 
 test("retrying the same attempt after a lost response resumes its cart without a second cartCreate", async (t) => {
@@ -826,9 +836,16 @@ test("bag model retries a lost checkout response with the same attempt id", asyn
 });
 
 test("upgrading a populated v7 room keeps attribution, legacy dedup and legacy leases", async (t) => {
-  const { rooms, room, maya, sam, store, upgrade, deliver, attempts, start, input, command } =
+  const { rooms, room, maya, sam, store, upgrade, deliver, attempts, start, input } =
     await setup(t, 7);
-  command("bag_change", { action: "add", variantId });
+  store.run(
+    "INSERT INTO bag_lines VALUES(?,?,?,1,?,?)",
+    room,
+    variantId,
+    productId,
+    maya.id,
+    rooms.clock(),
+  );
   const legacy = crypto.randomUUID();
   const unbound = crypto.randomUUID();
   const items = rooms.snapshot(room).bag.items;

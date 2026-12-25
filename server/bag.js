@@ -76,6 +76,32 @@ export class Bag {
         : {}),
     };
   }
+  // A refusal is an answer too. The shopper may have acted on it, so a copy of
+  // the same request that turns up later gets it again, whatever the bag looks
+  // like by then. If the refusal itself was lost, that costs the shopper an edit
+  // that might have worked by now, but the room can't tell the two cases apart.
+  // Refusals are worded so that they are still true when repeated.
+  refusal(room, user, id) {
+    const { code, message } =
+      this.store.all(
+        "SELECT code,message FROM refused_edits WHERE room_id=? AND user_id=? AND id=?",
+        room,
+        user,
+        id,
+      )[0] ?? {};
+    return code && new RoomError(code, message);
+  }
+  refuse(room, user, id, { code, message }) {
+    if (typeof id === "string" && uuid.test(id))
+      this.store.run(
+        "INSERT OR IGNORE INTO refused_edits(room_id,user_id,id,code,message) VALUES(?,?,?,?,?)",
+        room,
+        user,
+        id,
+        code,
+        message,
+      );
+  }
   command(room, user, message, now, touch) {
     const { action, requestId, variantId } = message;
     const expected = action === "remove" ? message.expectedQuantity : null;
@@ -135,12 +161,12 @@ export class Bag {
           "That variant isn’t available in this collection.",
           409,
         );
-      if (line?.quantity === 99) throw invalid("This item is already at 99.");
+      if (line?.quantity === 99) throw invalid("This item was already at 99.");
     } else {
       if (!line)
         throw new RoomError(
           "BAG_CHANGED",
-          "This item is no longer in the bag.",
+          "This item was no longer in the bag.",
           409,
         );
       if (line.picked_by !== user)

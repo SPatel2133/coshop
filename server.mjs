@@ -115,6 +115,14 @@ migrate(
   ),
   8,
 );
+migrate(
+  store,
+  await readFile(
+    new URL("drizzle/room-object/0009_refused_edits.sql", root),
+    "utf8",
+  ),
+  9,
+);
 const rooms = new Rooms(store, config, Date.now, catalog, storefront, true),
   clients = new Map();
 const wsServer = new WebSocketServer({ noServer: true, maxPayload: 2048 });
