@@ -40,6 +40,8 @@ Now each broadcast notes who is away and the earliest moment the room can change
 
 The server now spends 26% less CPU per edit at 100 rooms and 20% less at 200. At 200 rooms, even the slowest run after the fix beat the fastest run before it on p50, p95 and p99. The delay fell far more than the CPU did because the thread had been nearly full: a little less work per edit removes a lot of waiting in line. At 100 rooms the gain in p50 and CPU is clear, but one slow run after the fix makes the p95 and p99 ranges overlap, so those two prove nothing at that size.
 
+**What one shopper gains is about a millisecond.** The big drop at 200 rooms comes from many rooms sharing one nearly full thread. In production each room is its own object, so one room on its own is the fairer picture. With a single full room (ten shoppers, 20 edits per second, four 12-second runs each, `--rooms 1 --shoppers 10 --seconds 12 --every 500`), the median went from 5.5 ms (5.0–5.8) to 4.3 ms (4.2–4.5). Next to any internet connection that disappears. What the fix buys is server CPU.
+
 Two other ideas were measured and dropped:
 
 - Moving each room's alarm only when needed made no measurable difference.

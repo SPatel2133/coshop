@@ -1,6 +1,6 @@
 # Interview walkthrough
 
-Runtime candidate `f3351ac4cb612aa8bdf2d6bdaf12400d533636a0`. Use [the verified replay case study](case-study.md) and [review tracker](work-tracker.md) alongside this walkthrough. The answers about saved edits and the load test describe later work, live since 2026-12-22 as release `da2951f`.
+Runtime candidate `f3351ac4cb612aa8bdf2d6bdaf12400d533636a0`. Use [the verified replay case study](case-study.md) and [review tracker](work-tracker.md) alongside this walkthrough. The answers about saved edits and the load test describe later work, live since 2026-12-22 as release `da2951f`. The fault test and the four fixes that came out of it are newer and **not live yet**.
 
 ## What I can demonstrate
 
@@ -27,11 +27,27 @@ The hard case is a lost acknowledgement. The client can't tell "never arrived" f
 Be ready for the follow-ups:
 
 - **Why one storage key per edit?** Two tabs share the storage. A single list would need read, change and write, and one tab could overwrite the other's edit.
-- **Why no lock between tabs?** Both may send the same edit, and the server applies it once. The case that needs care is a refusal: if one tab is refused, the other must not get it accepted later. Before resending, a tab drops anything another tab has already settled.
-- **What if one edit always fails?** A refusal is final: it is dropped and explained. An edit that never gets any answer is dropped after three connections, so it can't block checkout forever.
+- **Why no lock between tabs?** Both may send the same edit, and the room gives both the same answer. That holds for a refusal too: if one tab is refused, the other can't get it accepted later.
+- **What if one edit always fails?** A refusal is final: it is dropped and explained, and the room repeats it to any late copy. An edit that never gets any answer is dropped after three connections, so it can't block checkout forever.
 - **Why a cap of 40?** Each edit is resent up to five times per connection, and the server closes a connection that sends more than 240 messages in a minute.
 
 The earlier behaviour, where an unsent add vanished on reload, is probe G3 in the [UX audit](ux-audit.md#delivery-and-reload-probes). Walk through [the store](../../client/saved-edits.js), [the queue](../../react/bag-model.js) and [the tests](../../tests/saved-edits-rooms.test.mjs), which run the real client against the Node and Cloudflare runtimes while dropping messages each way.
+
+## How do you know it never counts an edit twice?
+
+I tried to break it. [The fault test](../evidence/fault-test.md) runs the real client against the real Worker while it cuts, stalls and silences connections, delivers old data late, and kills the server with `kill -9`. Then Porcupine, an open-source linearizability checker, looks for an order of events that explains what every shopper was told. Over twelve runs that was 6,962 edits, 1,455 connection failures and 34 server kills. 283 edits were sent again after the room had already counted them, and none counted twice.
+
+On the code that was live at the time, 8 of 12 runs failed. Be ready to tell it as it happened:
+
+- **What was wrong?** The room remembered edits it accepted but not ones it refused. A late copy of a refused edit was judged again, and could be accepted after the shopper had been told no. If they had already added the item again by hand, it counted twice.
+- **How did you find it?** By reading the code against the sentence "a refusal is final", not by testing. The first version of the test ran 9,667 edits without hitting it. The test found it by itself only after shoppers stopped at three of an item, so that quantities came back to where they had been.
+- **How rare is it?** Three times in 7,986 edits, under far more failures than real use. Don't oversell it. The double count also needs a checkout lock, which the public demo never takes.
+- **Why repeat the refusal instead of judging the edit again?** The shopper may have acted on it, and the room can't tell whether anyone heard it. The cost is that a refusal nobody heard is repeated too, even if the edit would work by then.
+- **What did the test find that you weren't looking for?** Pages that trusted a dead connection. The client noticed the missed heartbeats, closed the connection, and waited to be told it had closed. Chrome takes 60 seconds to say that on a silent connection. In Chrome, with the live heartbeat setting and a local server, a friend's new item took 104 to 119 seconds to show up, and now takes 17 to 30.
+- **How do you know the test can fail?** Five planted bugs, all caught. Two of them got past earlier versions of the test.
+- **What does Porcupine not prove?** It only searches. The rules it checks are mine, about 40 lines. And `kill -9` is not a power cut.
+
+This is the other half of [the replay case study](case-study.md). There, an accepted edit was refused when it was sent again. Here, a refused edit was accepted.
 
 ## How many shoppers can it handle?
 
@@ -49,6 +65,7 @@ After every bag edit, the server rebuilt the whole room to check whether anyone'
 
 Be ready for the follow-ups:
 
+- **Would a shopper notice?** No. The big change is what happens when 200 rooms share one nearly full thread, as they do on a laptop. One full room on its own went from a median of 5.5 ms to 4.3 ms, which disappears next to any internet connection. The honest claim is 20% to 26% less server CPU per edit.
 - **Why did 20% less CPU cut the delay so much more?** The thread was nearly full, so edits were waiting in line. Close to full, a little less work per edit removes a lot of waiting. At 100 rooms, with less of a line, the median still improved but the slow tail was too noisy to claim.
 - **Why not check only whether the sender was away?** The first version of the fix did, and it was wrong. Suppose Sam goes idle and Maya's edit lands within the next 100 ms. That edit reschedules the room's alarm past the moment that would have reported Sam as away. The old rebuild hid this. Tracking the next moment something is due keeps it correct.
 - **How do we know shoppers see no difference?** [A test](../../tests/phase2-presence.test.mjs) runs the old and new behaviour side by side over 7,200 random steps and requires identical messages. It fails on the version that checks only the sender.

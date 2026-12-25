@@ -29,6 +29,17 @@ Recorded 2026-12-22, after releasing `da2951f`, from Wrangler, the Vercel CLI an
 - **Origins.** `--keep-vars` keeps `ROOM_FRONTEND_ORIGIN`. Without it, a deploy from `wrangler.jsonc` deletes that variable and breaks cross-origin access from the Vercel frontend. `pnpm run deploy:cloudflare` always passes `--keep-vars`.
 - **No preview settings.** Never copy preview bindings, secrets or origins into production, and don't pass `--var` for production secrets.
 
+## What the next release changes
+
+Not live yet. Found by [the fault test](../evidence/fault-test.md) and by checking its findings.
+
+- **Worker:** `server/bag.js`, `server/rooms.js` and `worker.mjs`. The room remembers the bag edits it refused and repeats the refusal to a late copy. `server/config.js` raises the default `JOIN_LIMIT_PER_10_MIN` from 60 to 600. That variable isn't set in production, so the default applies.
+- **Migration 0009:** `drizzle/room-object/0009_refused_edits.sql` adds one empty table, `refused_edits`. Each room's Durable Object runs it the first time it starts on the new code.
+- **Frontend:** `client/realtime.js` and `react/room-store.js`. The client judges a connection by whether its last heartbeat was answered, replaces a silent one without waiting for the browser to close it, and stays in the room when a reconnect is limited.
+- **Order:** either part can go first. Merging publishes the frontend straight away. The Worker follows by hand.
+- **Upgrade and code rollback:** checked on disposable local storage. One room went from the old Worker to the new one, back to the old one, and to the new one again. Its seat, bag and invite worked at every step.
+- **Not checked:** iPhone Safari, Firefox, Shopify, and the live site.
+
 ## What the release of `da2951f` changed
 
 - **Worker:** `server/realtime.js`, `server/rooms.js` and `worker.mjs`. A bag edit, share, message or activity ping no longer rebuilds the whole room unless someone's presence may have changed. There was no migration and no settings change.

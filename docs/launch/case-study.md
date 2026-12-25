@@ -21,13 +21,23 @@ The narrow replay branch in `shopCommand` now recognizes an existing identical `
 
 ## Regression and result
 
-The test named `a committed bag change replays its original ack after a checkout lease starts; new or altered changes stay locked` in [attribution tests](../../tests/phase5-attribution.test.mjs) asserts successful replay, unchanged quantity and rejection of a new or altered mutation. Run the focused test with:
+The test named `a committed bag change replays its original ack after a checkout lease starts; refused ones stay refused after it ends` in [attribution tests](../../tests/phase5-attribution.test.mjs) asserts successful replay, unchanged quantity and rejection of a new or altered mutation. Run the focused test with:
 
 ```sh
 node --test --test-name-pattern='a committed bag change' tests/phase5-attribution.test.mjs
 ```
 
 The original independent P03 probe passed on the candidate. The verifier also ran the candidate's 87 repository tests, 19 browser tests, seven Node/Worker transport probes and six ambiguity probes successfully. The main agent's local selected attribution suite passed 12 tests, including this regression. Combined integration evidence is tracked in [the work tracker](work-tracker.md).
+
+## The other half, found later
+
+This fix made the room repeat its answer to an *accepted* edit. It said nothing about a *refused* one, which the room forgot. A copy that arrived late was judged again, so an edit the shopper had been told was refused could still go through. With the lock from this case study, it went like this:
+
+1. Sam adds an item while Maya checks out, and is told the bag is locked.
+2. Maya's checkout ends. Sam adds the item again: quantity one.
+3. A late copy of Sam's first request arrives on a connection his page has given up on: quantity two.
+
+The room now remembers refusals as well, and gives a late copy the same answer. Both halves are the same rule: one request, one answer. [The fault test](../evidence/fault-test.md) checks it, and says how rare it is.
 
 ## Remaining limits
 
