@@ -8,12 +8,12 @@ This runbook releases the CoShop room backend to the production Cloudflare Worke
 
 ## Production state
 
-Recorded 2026-12-22, after releasing `da2951f`, from Wrangler, the Vercel CLI and public HTTP. Update this table and the Worker rollback command after every Worker release.
+Recorded 2026-12-25, after releasing `03ad2d1`, from Wrangler, the Vercel CLI and public HTTP. Update this table and the Worker rollback command after every Worker release.
 
 | Item | Value |
 | --- | --- |
-| Frontend | Vercel project `coshop-portfolio-preview` builds `https://trycoshop.vercel.app/` from `main` on every merge, with `VITE_ROOM_BACKEND_ORIGIN` stored for Production. The site's files last changed in `da2951f`: `index-CUIz0GO4.js` and `index-g4cDBWjh.css`. |
-| Active Worker version | `bc277971-d9f4-480d-b47f-9489b42c88b8` at 100% of traffic, released from `da2951f` on 2026-12-22; `GET /api/version` reports that commit. The previous release is `41f35bc0-070c-4255-9522-f8e5d39610d1` (`28ab8e8`), before it `b54ddaa4-c28d-4773-a921-3b9bcaeae8cb` (`e6d9249`), and before that `5a68859d-3695-4032-b909-1c250e62fc2e` (`86d9112`). |
+| Frontend | Vercel project `coshop-portfolio-preview` builds `https://trycoshop.vercel.app/` from `main` on every merge, with `VITE_ROOM_BACKEND_ORIGIN` stored for Production. The site's files last changed in `03ad2d1`: `index-CoV6gYo5.js` and `index-g4cDBWjh.css`. |
+| Active Worker version | `ff902a2e-1ddb-4ba6-9b01-84000b0c47e3` at 100% of traffic, released from `03ad2d1` on 2026-12-25; `GET /api/version` reports that commit. The previous release is `bc277971-d9f4-480d-b47f-9489b42c88b8` (`da2951f`), before it `41f35bc0-070c-4255-9522-f8e5d39610d1` (`28ab8e8`), then `b54ddaa4-c28d-4773-a921-3b9bcaeae8cb` (`e6d9249`) and `5a68859d-3695-4032-b909-1c250e62fc2e` (`86d9112`). |
 | Room storage | `ROOMS` binds to the `coshop` script's `RoomObject` SQLite Durable Object namespace. |
 | Rate limits | `ABUSE_LIMITS` binds to the `coshop` script's `AbuseObject` SQLite Durable Object namespace. |
 | Assets | `ASSETS`, from `dist/client`. Only `/api/*` runs the Worker first. |
@@ -29,16 +29,18 @@ Recorded 2026-12-22, after releasing `da2951f`, from Wrangler, the Vercel CLI an
 - **Origins.** `--keep-vars` keeps `ROOM_FRONTEND_ORIGIN`. Without it, a deploy from `wrangler.jsonc` deletes that variable and breaks cross-origin access from the Vercel frontend. `pnpm run deploy:cloudflare` always passes `--keep-vars`.
 - **No preview settings.** Never copy preview bindings, secrets or origins into production, and don't pass `--var` for production secrets.
 
-## What the next release changes
+## What the release of `03ad2d1` changed
 
-Not live yet. Found by [the fault test](../evidence/fault-test.md) and by checking its findings.
+Found by [the fault test](../evidence/fault-test.md) and by checking its findings. The site went live at 20:58 UTC on 2026-12-25, when [#14](https://github.com/SPatel2133/coshop/pull/14) merged, and the Worker at 22:35 UTC.
 
 - **Worker:** `server/bag.js`, `server/rooms.js` and `worker.mjs`. The room remembers the bag edits it refused and repeats the refusal to a late copy. `server/config.js` raises the default `JOIN_LIMIT_PER_10_MIN` from 60 to 600. That variable isn't set in production, so the default applies.
 - **Migration 0009:** `drizzle/room-object/0009_refused_edits.sql` adds one empty table, `refused_edits`. Each room's Durable Object runs it the first time it starts on the new code.
 - **Frontend:** `client/realtime.js` and `react/room-store.js`. The client judges a connection by whether its last heartbeat was answered, replaces a silent one without waiting for the browser to close it, and stays in the room when a reconnect is limited.
-- **Order:** either part can go first. Merging publishes the frontend straight away. The Worker follows by hand.
+- **Order:** either part can go first. The fault test ran on both mixes of old and new beforehand. Its one failure was the refusal bug itself, on the old Worker.
 - **Upgrade and code rollback:** checked on disposable local storage. One room went from the old Worker to the new one, back to the old one, and to the new one again. Its seat, bag and invite worked at every step.
-- **Not checked:** iPhone Safari, Firefox, Shopify, and the live site.
+- **Live checks:** in Chrome, with throwaway sample rooms, at 390 px and 1440 px. One room was opened on the old Worker and kept open through the Worker release. Neither page had to reconnect, an edit accepted before the release and resent after it counted once, and the invite still worked. The old Worker counted a late copy of a refused edit, and the new one refused it. An edit made on a cut-off connection survived a reload and counted once. `wrangler tail` showed no exceptions during the checks.
+- **Only measured locally:** a connection that goes silent, a tab hidden for 15 minutes, and a reconnect turned away by the limit.
+- **Not checked:** iPhone Safari, Firefox, Shopify, a room that stays busy through a release, and the error graph in the Cloudflare dashboard.
 
 ## What the release of `da2951f` changed
 
@@ -96,7 +98,7 @@ This rollout keeps `"observability": { "enabled": false }`, the same as the acti
 
 Before any production command:
 
-1. This change is merged to `main`, and GitHub Actions passed `test` and `browser` on the merge commit.
+1. This change is merged to `main`, and GitHub Actions passed `test`, `browser` and `faults` on the merge commit.
 2. You approved the exact SHA to deploy. Call it `SHA` below.
 3. Wrangler is logged in to the account that owns `coshop`.
 4. Optional: from `https://trycoshop.vercel.app/`, create a controlled sample room and keep its invite private. You'll use it after the rollout to confirm older invites still work.
@@ -132,11 +134,13 @@ pnpm run deploy:cloudflare --deploy
 
 This runs the same command without `--dry-run`. The new version gets 100% of traffic.
 
+**A room in use can keep the old code for up to 5 minutes.** By default, [Cloudflare](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/) switches a room when it next goes quiet and leaves its connections open. A room that is still busy after 5 minutes is restarted, which disconnects its shoppers until their pages reconnect. `/api/version` reports the new commit straight away either way. If a check fails in a room that was already open, wait out the 5 minutes and repeat it before rolling back.
+
 ## Release the frontend
 
 Merging to `main` releases the site. The Vercel project `coshop-portfolio-preview`, which is the live site despite its name, has been connected to this repository since 2026-12-22. It builds every push to `main` and puts the result on both public addresses, `trycoshop.vercel.app` and `coshop-portfolio-preview.vercel.app`.
 
-- **Merge only after `test` and `browser` pass.** Vercel doesn't wait for GitHub Actions.
+- **Merge only after `test`, `browser` and `faults` pass.** Vercel doesn't wait for GitHub Actions.
 - **Release the Worker first.** It is still deployed by hand. If a site change needs a new Worker, put the Worker change in its own pull request, merge and deploy that, then merge the site change.
 - **Keep the stored variable.** `VITE_ROOM_BACKEND_ORIGIN` holds the Worker's address and is saved in the Vercel project for Production. Without it the build still passes, but the site looks for a backend on its own address and can't open a room.
 - **Previews can't open rooms.** Vercel also builds a preview of each pull request. The variable isn't set for previews, and the Worker only accepts the two public addresses.
@@ -180,9 +184,11 @@ npx vercel promote <printed URL> --yes --scope s668pate-7365
 Roll the Worker code back to the previous version:
 
 ```sh
-pnpm exec wrangler rollback 41f35bc0-070c-4255-9522-f8e5d39610d1 \
-  --name coshop --message "Roll back to 28ab8e8"
+npx wrangler rollback bc277971-d9f4-480d-b47f-9489b42c88b8 \
+  --name coshop --message "Roll back to da2951f"
 ```
+
+Rooms in use can take up to 5 minutes to go back, the same as in a release. To switch them straight away, add `--durable-objects-code-update-mode immediate`. That disconnects their shoppers until their pages reconnect.
 
 Roll the site back to the build before the live one. The first command lists production builds, newest first:
 
@@ -195,7 +201,7 @@ Neither rollback has been run on production. The old and new combinations of Wor
 
 - **A site rollback goes back one build.** That is the limit on the current Vercel plan, and every merge makes a new build, even for docs. To undo an older change, revert it on `main`; merging the revert publishes the old code.
 - **A site rollback pauses automatic releases.** Merges stop going live until a build is promoted. Once `main` is fixed, publish its newest build with `npx vercel promote <URL> --yes --scope s668pate-7365`.
-- **Data is not rolled back.** Migration 0008 stays applied, and so do any room changes made in the meantime. `28ab8e8`, `e6d9249` (`b54ddaa4-…`) and the older `86d9112` (`5a68859d-…`) all run on schema 8 storage.
+- **Data is not rolled back.** Migrations 0008 and 0009 stay applied, and so do any room changes made in the meantime. `da2951f` runs on schema 9 storage. The older `28ab8e8`, `e6d9249` (`b54ddaa4-…`) and `86d9112` (`5a68859d-…`) were only checked on schema 8.
 - **`/api/version` reports the rolled-back commit.** Only rolling back to `5a68859d-…` (`86d9112`) makes it return 404.
 - **Each part rolls back alone.** A backend rollback doesn't need a Vercel change, or the other way round.
 
