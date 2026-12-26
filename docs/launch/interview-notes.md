@@ -1,6 +1,6 @@
 # Interview walkthrough
 
-Runtime candidate `f3351ac4cb612aa8bdf2d6bdaf12400d533636a0`. Use [the verified replay case study](case-study.md) and [review tracker](work-tracker.md) alongside this walkthrough. The answers about saved edits and the load test describe later work, live since 2026-12-22 as release `da2951f`. The fault test and the four fixes that came out of it are newer and **not live yet**.
+Runtime candidate `f3351ac4cb612aa8bdf2d6bdaf12400d533636a0`. Use [the verified replay case study](case-study.md) and [review tracker](work-tracker.md) alongside this walkthrough. The answers about saved edits and the load test describe later work, live since 2026-12-22 as release `da2951f`. The four fixes that came out of the fault test have been live since 2026-12-25, as release `03ad2d1`.
 
 ## What I can demonstrate
 
@@ -93,4 +93,4 @@ An edit resent while someone is checking out is refused, unless the server had a
 
 ## What can I honestly claim about production?
 
-Sample products and a simulated recap are available in the public demo. Existing integration fixtures are synthetic. Live checkout and paid attribution require an actual development-store test with explicit order approval. Describe the results attached to each tested SHA and environment. Local loopback times, the load test included, do not measure internet latency, browser rendering or Cloudflare's capacity. Saved bag edits and the cheaper presence check are live as release `da2951f`. They were checked there in Chrome with throwaway sample rooms: an edit made on a cut-off connection survived a reload and counted once, and two shoppers kept the same bag through reconnects. The live site has not been load tested.
+Sample products and a simulated recap are available in the public demo. Existing integration fixtures are synthetic. Live checkout and paid attribution require an actual development-store test with explicit order approval. Describe the results attached to each tested SHA and environment. Local loopback times, the load test included, do not measure internet latency, browser rendering or Cloudflare's capacity. Saved bag edits, the cheaper presence check and the fault test's four fixes are live as release `03ad2d1`. In Chrome, with throwaway sample rooms on the live site, an edit made on a cut-off connection survived a reload and counted once, and two shoppers stayed connected while the backend was replaced. Just before that, the old backend counted a late copy of a refused edit; the new one refused it. The other three fixes, for dead connections, hidden tabs and the request limit, were only measured against a local server. The live site has not been load tested or fault tested.
